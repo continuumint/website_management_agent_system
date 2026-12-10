@@ -1,0 +1,9 @@
+//! Library root for the website management agent system (phase 0–1).
+
+pub mod assistant;
+pub mod cli;
+pub mod config;
+pub mod exit_codes;
+pub mod gateway;
+pub mod marketing;
+pub mod simulated;

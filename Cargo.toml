@@ -1,0 +1,31 @@
+[package]
+name = "wms"
+version = "0.1.0"
+edition = "2024"
+description = "Website management agent system: assistant orchestrator and lead handoff CLI (phase 0-1 core)"
+license = "UNLICENSED"
+
+[lib]
+name = "wms"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wms"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "http2", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+
+[profile.release]
+strip = true

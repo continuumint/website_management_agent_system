@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"lookupLocalLeadReceipt","request":{"submissionKey":"sub-key-1"},"data":{"LookupLocalLeadReceipt":{"receiptFound":true,"receipt":{"receiptId":"rcpt-1","submissionKey":"sub-key-1","payloadSha256":"payload-sha-hex-1","source":"website_chat","retention":{"replayExcluded":true,"crmForwarding":"blocked"}}}}}

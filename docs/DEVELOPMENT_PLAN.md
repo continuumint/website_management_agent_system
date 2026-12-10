@@ -1,7 +1,7 @@
 # Website Management Agent System — Development Plan
 
 **Status:** Planning only; no runtime or provider integration delivered.  
-**Version:** 1.0 · **Date:** December 10, 2026  
+**Version:** 1.1 · **Date:** December 10, 2026 · Runtime changed from Python to Rust in this revision (see §1)
 **Project:** `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system`
 
 ## 1. Purpose and references
@@ -13,9 +13,11 @@ Read alongside the [architecture plan v5](C:/Users/bibo7/gitrepo/project_drafts/
 [Workbench plan](../../website_management_workbench/docs/DEVELOPMENT_PLAN.md).
 The project destination is `continuumint`, overriding the architecture document's older location.
 
-Adapt the Python src-package, CLI, gateway clients, execution skills and orchestrator pattern from the
+Adapt the CLI structure, gateway clients, execution skills and orchestrator pattern from the
 [Supplier Rating Agent System development plan](C:/Users/bibo7/gitrepo/abacusipllc/supplier_rating_agent_system/docs/DEVELOPMENT_PLAN.md).
 Use its [system development plan](C:/Users/bibo7/gitrepo/abacusipllc/supplier_rating_agent_system/docs/SYSTEM_DEVELOPMENT_PLAN.md) for cross-component identity and review boundaries. Supplier scoring and business rules do not transfer to website management.
+
+Implement this project in **Rust** (ed 2024 stable toolchain, `cargo`): one `wms` CLI binary plus library modules per domain, replacing the reference's Python src-package. The reference informs structure, contracts, fixtures and review boundaries; its Python idioms, dependencies and test harness do not transfer. Proposed dependency families, pinned at implementation time: `tokio` (async orchestration), `reqwest` (gateway HTTP/JSON), `serde`/`serde_json` (typed payloads and fixtures), `clap` (CLI), `hmac`/`sha2` (confirmed-payload fingerprints), `thiserror` (typed error taxonomy feeding the exit codes), `tracing` (redacted, structured logs).
 
 ## 2. Responsibility and execution rules
 
@@ -60,29 +62,31 @@ Planned package layout:
 ```text
 website_management_agent_system/
   docs/DEVELOPMENT_PLAN.md
-  src/website_management_agent_system/
-    cli.py
-    config.py
-    data/website_engine.py
-    data/schedule_presets.yaml
-    assistant/
-    marketing/
-    content/
-    translation/
-    building/
-    publishing/
-    analytics/
-    integrations/
-    social/
-    monitoring/
+  docs/ANALYSIS_AND_KICKOFF.md
+  Cargo.toml              # single crate; Cargo.lock committed
+  src/
+    main.rs               # wms binary entry: clap parse -> orchestrator dispatch
+    config.rs             # versioned, hash-verified business policy; invalid policy blocks work
+    exit_codes.rs         # 0 success, 1 failure, 2 blocked-review, 3 pending-approval, 4 pending-reconciliation
+    gateway/
+      website_engine.rs   # typed Website Engine client (serde payloads, timeouts, sanitized errors)
+      marketing_engine.rs # typed Marketing Engine client; offline/test transport injectable
+    assistant/            # orchestrator + knowledge-answer, lead-review, lead-submit, lead-reconcile
+    marketing/            # handoff state machine, certified-intake adapter seam
+    content/              # phase 3+
+    translation/          # phase 5+
+    building/             # phase 4+
+    publishing/           # phase 4+
+    analytics/            # phase 7+
+    integrations/         # phase 3+
+    social/               # phase 8+
+    monitoring/           # phase 7+
     checkers/
-    tests/
+  tests/                  # cargo integration tests, offline fixtures only
   .agents/skills/<skill>/SKILL.md
-  scripts/
-  pyproject.toml
 ```
 
-This is a future layout. The current setup creates documentation only.
+This is the cargo layout; module directories for phases beyond phase 1 stay placeholders until their phase ships.
 
 ## 4. Lead-first assistant
 
@@ -129,7 +133,7 @@ Lead capture is not conversion export, enrichment, automatic qualification or vi
 
 ## 5. Gateway clients, skills and CLI
 
-Use one Website Engine client and a separate Marketing client. Send JWT and `Part-Id` to the authorized gateway endpoint; derive server context from authenticated scope. Use typed requests, timeouts, sanitized errors and explicit retry policy. Keep per-tenant identity and service permissions intact across handoffs.
+Use one Website Engine client and a separate Marketing client. Send JWT and `Part-Id` to the authorized gateway endpoint; derive server context from authenticated scope. Clients are typed Rust structs with `serde` payloads validated against the versioned engine contract snapshot; no dynamic JSON is constructed at call sites. Use typed requests, timeouts, sanitized errors and an explicit retry policy. Keep per-tenant identity and service permissions intact across handoffs.
 
 Define fixtures and compatibility checks before implementing operations. Existing Marketing operation names are reference observations, not a stable local-only contract. Human ad decisions must be submitted by the workbench directly under the person's identity, not proxied as an agent approval.
 
@@ -247,7 +251,7 @@ Every package is **not started**. Phase order sets product priority; provider ad
 
 ## 11. Testing, operations and completion criteria
 
-Use unit tests for deterministic normalization, manifest generation and policy evaluation; contract tests for typed gateway operations; integration tests for durable handoff and lease recovery; browser tests for public confirmation/accessibility; and separately authorized provider tests.
+Use `cargo test` unit tests for deterministic normalization, manifest generation and policy evaluation; cargo integration tests for typed gateway operations against recorded fixtures and for durable handoff/lease recovery with concurrent same-key scenarios; browser tests for public confirmation/accessibility; and separately authorized provider tests.
 
 Required negative cases include prompt injection, unsupported answers, cross-tenant knowledge, forged host/session, task replay, changed confirmed fields, spam flooding, oversized messages, exhausted budgets, expired approval, wrong account, stale fence, provider rate limits and lost receipts.
 

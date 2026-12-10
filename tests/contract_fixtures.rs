@@ -1,0 +1,209 @@
+//! Contract-fixture validation (kickoff step 0.2, A-00 core).
+//!
+//! Every recorded fixture must carry the frozen contract's operation
+//! name and parse, byte-strictly (unknown fields denied), into the
+//! typed structs the gateway clients use. A contract drift on either
+//! the engine side or this side fails here.
+
+use std::path::PathBuf;
+
+use wms::cli::DEFAULT_POLICY_BYTES;
+use wms::config::load_policy_bytes;
+use wms::exit_codes::{ContractErrorCode, EngineErrorPayload};
+use wms::gateway::marketing_engine::{LocalLeadIntakePayload, ReceiptLookupPayload};
+use wms::gateway::website_engine::{
+    ActivateAssistantConfigPayload, AssistantSession, CreateAssistantSessionPayload,
+    CreateSitePayload, CreateTenantPayload, LeadHandoff, LeadHandoffQueryPayload,
+    PrepareLeadHandoffPayload, PutAssistantConfigVersionPayload, Site, Tenant,
+};
+use wms::marketing::handoff::HandoffState;
+
+fn fixtures_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract")
+}
+
+/// The PascalCase payload field name for a contract operation, as the
+/// engine's graphene schema exposes it.
+fn pascal(operation: &str) -> String {
+    let mut chars = operation.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+#[test]
+fn every_fixture_matches_the_frozen_contract() {
+    let policy = load_policy_bytes(DEFAULT_POLICY_BYTES).expect("shipped policy verifies");
+    let queries = policy.policy.contract.query_operations.clone();
+    let mutations = policy.policy.contract.mutation_operations.clone();
+
+    let dir = fixtures_dir();
+    let entries = std::fs::read_dir(&dir).expect("fixture directory");
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        names.push(name.clone());
+        let raw = std::fs::read(&path).expect("fixture file").to_vec();
+        let fixture: serde_json::Value =
+            serde_json::from_slice(&raw).expect("fixture is valid JSON");
+        assert_eq!(
+            fixture
+                .get("schemaVersion")
+                .and_then(serde_json::Value::as_i64),
+            Some(1),
+            "fixture {name}: unknown schema version"
+        );
+        let operation = fixture
+            .get("operation")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            queries.contains(&operation)
+                || mutations.contains(&operation)
+                // Marketing fixture-only intake names (kickoff §4.3:
+                // awaiting the accepted contract), namespaced in
+                // `marketing::OFFLINE_FIXTURE_*`.
+                || operation == wms::marketing::OFFLINE_FIXTURE_INTAKE_OPERATION
+                || operation == wms::marketing::OFFLINE_FIXTURE_LOOKUP_OPERATION,
+            "fixture {name}: operation {operation:?} is not part of the frozen contract"
+        );
+
+        // No PII in fixtures: contact markers must never appear.
+        let text = String::from_utf8_lossy(&raw).to_string();
+        for marker in ["visitor-marker", "@example.com", "jane@"] {
+            assert!(
+                !text.contains(marker),
+                "fixture {name}: contains PII marker {marker:?}"
+            );
+        }
+
+        let payload = fixture
+            .get("data")
+            .and_then(|data| data.get(pascal(&operation)))
+            .cloned()
+            .unwrap_or_else(|| {
+                panic!(
+                    "fixture {name}: missing data.{PASCAL}",
+                    PASCAL = pascal(&operation)
+                )
+            });
+
+        // Strict typed parse per operation (unknown fields denied).
+        match operation.as_str() {
+            "createAssistantSession" => {
+                let parsed: CreateAssistantSessionPayload = parse_payload(&payload, &name);
+                assert!(parsed.assistant_session.is_some(), "{name}");
+            }
+            "prepareLeadHandoff" | "recordLeadHandoffOutcome" | "reconcileLeadHandoff" => {
+                let parsed: PrepareLeadHandoffPayload = parse_payload(&payload, &name);
+                assert_error_codes(&parsed.error, &name);
+                if let Some(handoff) = &parsed.lead_handoff {
+                    assert_handoff_states(handoff, &name);
+                }
+            }
+            "leadHandoff" => {
+                let parsed: LeadHandoffQueryPayload = parse_payload(&payload, &name);
+                drop(parsed);
+            }
+            "createTenant" => {
+                let parsed: CreateTenantPayload = parse_payload(&payload, &name);
+            }
+            "createSite" => {
+                let parsed: CreateSitePayload = parse_payload(&payload, &name);
+                assert!(parsed.site.is_some(), "{name}");
+            }
+            "activateAssistantConfig" => {
+                let parsed: ActivateAssistantConfigPayload = parse_payload(&payload, &name);
+                assert!(parsed.site.is_some(), "{name}");
+                assert!(parsed.assistant_config_version.is_some(), "{name}");
+            }
+            "putAssistantConfigVersion" => {
+                let parsed: PutAssistantConfigVersionPayload = parse_payload(&payload, &name);
+                assert!(parsed.assistant_config_version.is_some(), "{name}");
+            }
+            "localLeadIntake" => {
+                let parsed: LocalLeadIntakePayload = parse_payload(&payload, &name);
+                assert!(parsed.receipt.is_some(), "{name}");
+                let receipt = parsed.receipt.expect("checked");
+                assert_eq!(receipt.source, "website_chat");
+                assert!(receipt.retention.replay_excluded);
+                assert_eq!(receipt.retention.crm_forwarding, "blocked");
+            }
+            "lookupLocalLeadReceipt" => {
+                let parsed: ReceiptLookupPayload = parse_payload(&payload, &name);
+                if (parsed.receipt_found.unwrap_or(true)) {
+                    assert!(parsed.receipt.is_some(), "{name}");
+                } else if let Some(reason) = &parsed.reason {
+                    assert_eq!(reason, "no_commit", "{name}");
+                }
+            }
+            other => panic!("fixture {name}: unhandled operation {other}"),
+        }
+
+        // Assistant-session fixtures never carry a plain token.
+        if let Some(session) = fixture
+            .pointer("/data/CreateAssistantSession/assistantSession")
+            .cloned()
+        {
+            let session: AssistantSession = parse_payload(&session, &name);
+            assert!(session.token_hash.is_some(), "{name}");
+        }
+        if fixture
+            .pointer("/data/CreateAssistantSession/assistantSession/token")
+            .is_some()
+        {
+            panic!("fixture {name}: leaked an opaque visitor token");
+        }
+        let _ = &Site::default();
+        let _ = &Tenant::default();
+        let _ = HandoffState::parse("Prepared").expect("spelling");
+    }
+    assert!(
+        names.len() >= 15,
+        "expected at least 15 contract fixtures, got {names:?}"
+    );
+}
+
+fn parse_payload<T: serde::de::DeserializeOwned>(payload: &serde_json::Value, name: &str) -> T {
+    serde_json::from_value(payload.clone()).unwrap_or_else(|error| {
+        panic!("fixture {name}: does not match the frozen contract shape: {error}")
+    })
+}
+fn assert_error_codes(error: &Option<EngineErrorPayload>, name: &str) {
+    if let Some(error) = error {
+        let code = ContractErrorCode::parse(&error.code);
+        assert!(
+            matches!(
+                code,
+                ContractErrorCode::Conflict
+                    | ContractErrorCode::PendingReconciliation
+                    | ContractErrorCode::Forbidden
+                    | ContractErrorCode::TenantScopeInvalid
+            ),
+            "fixture {name}: unexpected error code"
+        );
+    }
+}
+
+fn assert_handoff_states(handoff: &LeadHandoff, name: &str) {
+    if let Some(state) = &handoff.recovery_state {
+        assert!(
+            HandoffState::parse(state).is_some(),
+            "fixture {name}: unknown recovery state {state:?}"
+        );
+    }
+    // The handoff row carries only identity + fingerprint metadata.
+    assert!(
+        handoff.submission_key.is_some(),
+        "fixture {name}: handoff row must carry the stable submission key"
+    );
+    // No contact-PII field exists on the handoff type by construction;
+    // assert no unknown extra keys survived the strict parse.
+    let value = serde_json::to_value(handoff).expect("serialization");
+    for key in ["email", "phone", "name", "payload", "transcript"] {
+        assert!(value.get(key).is_none(), "fixture {name}: leaked {key}");
+    }
+}

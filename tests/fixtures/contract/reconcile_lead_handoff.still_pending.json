@@ -1,0 +1,1 @@
+{"schemaVersion":1,"operation":"reconcileLeadHandoff","request":{"handoffUuid":"hand-1"},"data":{"ReconcileLeadHandoff":{"leadHandoff":null,"replayed":false,"error":{"code":"PENDING_RECONCILIATION","message":"reconciliation round established neither a committed receipt nor an explicit absence; the outcome-unknown write stays pending"}}}}

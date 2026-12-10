@@ -4,6 +4,8 @@
 **Source plan:** `docs/DEVELOPMENT_PLAN.md` (v1.0, 2026-12-10) in this project.
 **Scope of this kickoff:** Phases 0–1 only. Packages A-03 through A-08 are out of scope here (reasons in §2).
 
+> **Runtime revision (December 10, 2026):** the agent system is now a Rust cargo project (`wms` CLI). The slices, gates, exit-code analysis and verification intent below remain in force; every Python-specific detail (src-package layout, pytest harness, fixture format, module names) is superseded by `DEVELOPMENT_PLAN.md` v1.1 §1/§3 and is reinterpreted as its Rust equivalent.
+
 ## 1. Evidence basis
 
 Everything below was read this session, read-only.

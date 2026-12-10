@@ -1,0 +1,15 @@
+# Reproducible build environment for this workstation (no Windows SDK
+# installed system-wide): the real MSVC linker first (Git's coreutils
+# `link.exe` shadows it), plus staged import libraries.
+# - um/x64: extracted from NuGet Microsoft.Windows.SDK.CPP.x64
+#   10.0.28000.3231 (c/um/x64)
+# - ucrt/x64: ucrt.lib generated from the local ucrtbase.dll export
+#   table via `rust-lld -flavor link /def:ucrt.def /out:ucrt.lib`
+[env]
+PATH = "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64;C:\\Program Files\\Git\\cmd;C:\\Program Files\\Git\\usr\\bin;C:\\Users\\bibo7\\.cargo\\bin;C:\\Windows\\System32;C:\\Windows"
+LIB = "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Tools\\MSVC\\14.44.35207\\lib\\x64;C:\\Users\\bibo7\\WinSdk\\um\\x64;C:\\Users\\bibo7\\WinSdk\\ucrt\\x64"
+
+# Bind the real MSVC linker explicitly (rustc's vswhere-based MSVC
+# detection is unreliable on this workstation).
+[target.x86_64-pc-windows-msvc]
+linker = "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\link.exe"
