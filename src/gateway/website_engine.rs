@@ -383,6 +383,165 @@ pub struct ProviderDeployment {
     pub updated_at: Option<String>,
 }
 
+
+/// Engine `GEOObservationType` (contract v0.6, E-08). The reported
+/// status is stored exactly by the engine (`cited | not-observed |
+/// unavailable | not-checked`); unavailability is never converted into
+/// a score or a zero, and this struct carries it verbatim.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct GeoObservation {
+    pub partition_key: Option<String>,
+    pub observation_hash: Option<String>,
+    pub observation_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub query_cohort: Option<String>,
+    pub locale: Option<String>,
+    pub surface: Option<String>,
+    pub status: Option<String>,
+    pub observed_at: Option<String>,
+    pub citation_refs: Option<Vec<String>>,
+    pub evidence_notes: Option<Value>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `GEOObservationListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct GeoObservationList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub geo_observation_list: Option<Vec<GeoObservation>>,
+}
+
+/// Engine `ContentInsightType`. Windows and confounder notes are
+/// stored verbatim by the engine; no causal-improvement field exists.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ContentInsight {
+    pub partition_key: Option<String>,
+    pub insight_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub hypothesis: Option<String>,
+    pub baseline_window_start: Option<String>,
+    pub baseline_window_end: Option<String>,
+    pub comparison_window_start: Option<String>,
+    pub comparison_window_end: Option<String>,
+    pub baseline_content_version_uuid: Option<String>,
+    pub confounder_notes: Option<Value>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `ContentInsightListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ContentInsightList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub content_insight_list: Option<Vec<ContentInsight>>,
+}
+
+/// Engine `EnhancementProposalType`. `status` stays `proposed`: a
+/// proposal is an evidence-bound draft routed to human review; it is
+/// never accepted or applied on any agent surface.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct EnhancementProposal {
+    pub partition_key: Option<String>,
+    pub proposal_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub insight_uuid: Option<String>,
+    pub baseline_content_version_uuid: Option<String>,
+    pub target_content_version_uuid: Option<String>,
+    pub proposed_text: Option<String>,
+    pub limitations: Option<Value>,
+    pub status: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `EnhancementProposalListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct EnhancementProposalList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub enhancement_proposal_list: Option<Vec<EnhancementProposal>>,
+}
+
+/// Engine `GithubRepositoryType` — an authorized mapping record only:
+/// no production, provisioning or provider action of any kind.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct GithubRepository {
+    pub partition_key: Option<String>,
+    pub repository_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub repo_owner: Option<String>,
+    pub repo_name: Option<String>,
+    pub mapping_notes: Option<Value>,
+    pub duplicate_window_hours: Option<i64>,
+    pub status: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `GithubRepositoryListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct GithubRepositoryList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub github_repository_list: Option<Vec<GithubRepository>>,
+}
+
+/// Engine `DomainAssignmentType` — an authorized mapping record only.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct DomainAssignment {
+    pub partition_key: Option<String>,
+    pub assignment_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub domain: Option<String>,
+    pub provider: Option<String>,
+    pub mapping_notes: Option<Value>,
+    pub duplicate_window_hours: Option<i64>,
+    pub status: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `DomainAssignmentListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct DomainAssignmentList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub domain_assignment_list: Option<Vec<DomainAssignment>>,
+}
+
 // ---------------------------------------------------------------------------
 // Release integrity arguments (contract v0.4, E-06).
 // ---------------------------------------------------------------------------
@@ -731,6 +890,130 @@ pub struct RequestContentReviewArgs {
     pub request_type: Option<String>,
 }
 
+// -- improvement/operations arguments (contract v0.6, E-08) ----------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeoObservationListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentInsightListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnhancementProposalListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubRepositoryListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainAssignmentListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// Record one GEO citation observation. `status` is persisted exactly
+/// by the engine (`cited | not-observed | unavailable | not-checked`);
+/// unavailability is never converted into a visibility score or a zero.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordGeoObservationArgs {
+    pub site_uuid: String,
+    pub query_cohort: String,
+    pub status: String,
+    /// Optional provenance; the frozen contract list type is non-null.
+    pub citation_refs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observed_at: Option<String>,
+    /// Persisted verbatim by the engine, never interpreted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_notes: Option<Value>,
+}
+
+/// Interpret recorded evidence. Windows and confounder notes are
+/// stored verbatim by the engine, and no causal-improvement field
+/// exists on the payload; the hypothesis stays a non-causal statement.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateContentInsightArgs {
+    pub site_uuid: String,
+    pub hypothesis: String,
+    pub geo_observation_uuids: Vec<String>,
+    pub metrics_snapshot_uuids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_window_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_window_end: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison_window_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison_window_end: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline_content_version_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confounder_notes: Option<Value>,
+}
+
+/// Author an evidence-bound enhancement draft bound to the exact
+/// insight and baseline version. A proposal is routed to human review;
+/// proposing text is the agent's authorship, never a decision.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateEnhancementProposalArgs {
+    pub site_uuid: String,
+    pub insight_uuid: String,
+    pub baseline_content_version_uuid: String,
+    pub proposed_text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_content_version_uuid: Option<String>,
+    /// Stored verbatim with the draft; the limits of the evidence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limitations: Option<Value>,
+}
+
 // ---------------------------------------------------------------------------
 // Mutation payloads (frozen shapes).
 // ---------------------------------------------------------------------------
@@ -877,6 +1160,30 @@ pub struct ReleaseManifestQueryPayload {
     pub error: Option<EngineErrorPayload>,
 }
 // ---------------------------------------------------------------------------
+// Improvement/operations payloads (frozen shapes, contract v0.6).
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecordGeoObservationPayload {
+    pub geo_observation: Option<GeoObservation>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateContentInsightPayload {
+    pub content_insight: Option<ContentInsight>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateEnhancementProposalPayload {
+    pub enhancement_proposal: Option<EnhancementProposal>,
+    pub error: Option<EngineErrorPayload>,
+}
+
 // Static GraphQL documents (compile-time contract spelling).
 // ---------------------------------------------------------------------------
 
@@ -1045,6 +1352,61 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             "query DeployRunsByManifest($manifestUuid: ID!, $pageNumber: Int, $limit: Int) {",
             " deployRunsByManifest(manifestUuid: $manifestUuid, pageNumber: $pageNumber, limit: $limit)",
             " { pageSize pageNumber total deployRunList { partitionKey deployRunUuid manifestUuid siteUuid targetUuid manifestHash status outcome evidence fenceTokenHash leaseSeconds leaseExpiresAt startedBy startedAt completedAt revision } }",
+            "}"
+        ),
+        ("recordGeoObservation", "RecordGEOObservation") => concat!(
+            "mutation RecordGEOObservation($siteUuid: String!, $queryCohort: String!, $status: String!, $citationRefs: [String]!, $locale: String, $surface: String, $observedAt: DateTime, $evidenceNotes: JSONString) {",
+            " recordGeoObservation(siteUuid: $siteUuid, queryCohort: $queryCohort, status: $status, citationRefs: $citationRefs, locale: $locale, surface: $surface, observedAt: $observedAt, evidenceNotes: $evidenceNotes)",
+            " { geoObservation { partitionKey observationHash observationUuid siteUuid queryCohort locale surface status observedAt citationRefs evidenceNotes revision } replayed error { code message } }",
+            "}"
+        ),
+        ("createContentInsight", "CreateContentInsight") => concat!(
+            "mutation CreateContentInsight($siteUuid: String!, $hypothesis: String!, $geoObservationUuids: [String]!, $metricsSnapshotUuids: [String]!, $baselineWindowStart: DateTime, $baselineWindowEnd: DateTime, $comparisonWindowStart: DateTime, $comparisonWindowEnd: DateTime, $baselineContentVersionUuid: String, $confounderNotes: JSONString) {",
+            " createContentInsight(siteUuid: $siteUuid, hypothesis: $hypothesis, geoObservationUuids: $geoObservationUuids, metricsSnapshotUuids: $metricsSnapshotUuids, baselineWindowStart: $baselineWindowStart, baselineWindowEnd: $baselineWindowEnd, comparisonWindowStart: $comparisonWindowStart, comparisonWindowEnd: $comparisonWindowEnd, baselineContentVersionUuid: $baselineContentVersionUuid, confounderNotes: $confounderNotes)",
+            " { contentInsight { partitionKey insightUuid siteUuid hypothesis baselineWindowStart baselineWindowEnd comparisonWindowStart comparisonWindowEnd baselineContentVersionUuid confounderNotes revision } error { code message } }",
+            "}"
+        ),
+        ("createEnhancementProposal", "CreateEnhancementProposal") => concat!(
+            "mutation CreateEnhancementProposal($siteUuid: String!, $insightUuid: String!, $baselineContentVersionUuid: String!, $proposedText: String!, $targetContentVersionUuid: String, $limitations: JSONString) {",
+            " createEnhancementProposal(siteUuid: $siteUuid, insightUuid: $insightUuid, baselineContentVersionUuid: $baselineContentVersionUuid, proposedText: $proposedText, targetContentVersionUuid: $targetContentVersionUuid, limitations: $limitations)",
+            " { enhancementProposal { partitionKey proposalUuid siteUuid insightUuid baselineContentVersionUuid targetContentVersionUuid proposedText limitations status revision } error { code message } }",
+            "}"
+        ),
+        // `acceptEnhancementProposal`, `linkGithubRepository` and
+        // `assignDomain` are deliberately absent: acceptance is a
+        // HUMAN-ONLY mutation (HUMAN_DECISION_MUTATIONS), and repository/
+        // domain provisioning is person-only (provisioning is never
+        // agent-allowed). The engine rejects agent principals with
+        // FORBIDDEN, and `approvedBy` exists on `acceptEnhancementProposal`
+        // only as a rejection trap for forged callers.
+        ("geoObservationList", "GEOObservationList") => concat!(
+            "query GEOObservationList($siteUuid: String, $status: String, $pageNumber: Int, $limit: Int) {",
+            " geoObservationList(siteUuid: $siteUuid, status: $status, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total geoObservationList { partitionKey observationHash observationUuid siteUuid queryCohort locale surface status observedAt citationRefs evidenceNotes revision } }",
+            "}"
+        ),
+        ("contentInsightList", "ContentInsightList") => concat!(
+            "query ContentInsightList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
+            " contentInsightList(siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total contentInsightList { partitionKey insightUuid siteUuid hypothesis baselineWindowStart baselineWindowEnd comparisonWindowStart comparisonWindowEnd baselineContentVersionUuid confounderNotes revision } }",
+            "}"
+        ),
+        ("enhancementProposalList", "EnhancementProposalList") => concat!(
+            "query EnhancementProposalList($siteUuid: String, $status: String, $pageNumber: Int, $limit: Int) {",
+            " enhancementProposalList(siteUuid: $siteUuid, status: $status, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total enhancementProposalList { partitionKey proposalUuid siteUuid insightUuid baselineContentVersionUuid targetContentVersionUuid proposedText limitations status revision } }",
+            "}"
+        ),
+        ("githubRepositoryList", "GithubRepositoryList") => concat!(
+            "query GithubRepositoryList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
+            " githubRepositoryList(siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total githubRepositoryList { partitionKey repositoryUuid siteUuid repoOwner repoName mappingNotes duplicateWindowHours status revision } }",
+            "}"
+        ),
+        ("domainAssignmentList", "DomainAssignmentList") => concat!(
+            "query DomainAssignmentList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
+            " domainAssignmentList(siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total domainAssignmentList { partitionKey assignmentUuid siteUuid domain provider mappingNotes duplicateWindowHours status revision } }",
             "}"
         ),
         _ => return None,
@@ -1537,6 +1899,134 @@ impl WebsiteEngineClient {
         .await
     }
 
+    // -- improvement/operations (contract v0.6, E-08) -------------------
+
+    /// Record one GEO citation observation; an identical observation
+    /// replays the stored row. The engine persists `status` exactly.
+    pub async fn record_geo_observation(
+        &self,
+        args: RecordGeoObservationArgs,
+    ) -> Result<(Option<GeoObservation>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<RecordGeoObservationPayload>(
+                "recordGeoObservation",
+                "RecordGEOObservation",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.geo_observation, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    /// Author a content insight over recorded evidence. Every evidence
+    /// uuid must exist in the same tenant partition (missing ->
+    /// CONFLICT, foreign partition -> TENANT_SCOPE_INVALID); windows
+    /// and confounder notes are stored verbatim.
+    pub async fn create_content_insight(
+        &self,
+        args: CreateContentInsightArgs,
+    ) -> Result<Option<ContentInsight>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<CreateContentInsightPayload>(
+                "createContentInsight",
+                "CreateContentInsight",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok(payload.content_insight),
+        }
+    }
+
+    /// Author an evidence-bound enhancement draft. The draft is bound
+    /// to the exact insight and baseline version and stays `proposed`
+    /// until a person acts on it.
+    pub async fn create_enhancement_proposal(
+        &self,
+        args: CreateEnhancementProposalArgs,
+    ) -> Result<Option<EnhancementProposal>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<CreateEnhancementProposalPayload>(
+                "createEnhancementProposal",
+                "CreateEnhancementProposal",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok(payload.enhancement_proposal),
+        }
+    }
+
+    pub async fn geo_observation_list(
+        &self,
+        args: GeoObservationListArgs,
+    ) -> Result<GeoObservationList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<GeoObservationList>("geoObservationList", "GEOObservationList", variables)
+            .await
+    }
+
+    pub async fn content_insight_list(
+        &self,
+        args: ContentInsightListArgs,
+    ) -> Result<ContentInsightList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<ContentInsightList>("contentInsightList", "ContentInsightList", variables)
+            .await
+    }
+
+    pub async fn enhancement_proposal_list(
+        &self,
+        args: EnhancementProposalListArgs,
+    ) -> Result<EnhancementProposalList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<EnhancementProposalList>(
+            "enhancementProposalList",
+            "EnhancementProposalList",
+            variables,
+        )
+        .await
+    }
+
+    pub async fn github_repository_list(
+        &self,
+        args: GithubRepositoryListArgs,
+    ) -> Result<GithubRepositoryList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<GithubRepositoryList>("githubRepositoryList", "GithubRepositoryList", variables)
+            .await
+    }
+
+    pub async fn domain_assignment_list(
+        &self,
+        args: DomainAssignmentListArgs,
+    ) -> Result<DomainAssignmentList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<DomainAssignmentList>("domainAssignmentList", "DomainAssignmentList", variables)
+            .await
+    }
+
+    // `acceptEnhancementProposal` is intentionally NOT exposed as a
+    // client method: accepting a proposal is a human decision. The
+    // engine puts `acceptEnhancementProposal` in
+    // HUMAN_DECISION_MUTATIONS, rejects agent principals with
+    // FORBIDDEN, and its `approvedBy` argument exists only as a
+    // rejection trap for forged callers.
+    //
+    // `linkGithubRepository` and `assignDomain` are intentionally NOT
+    // exposed either: provisioning mappings are person-only (the agent
+    // never performs provisioning); the agent reads the resulting
+    // mapping records through githubRepositoryList and
+    // domainAssignmentList instead.
     // `recordContentDecision` is intentionally NOT exposed as a
     // client method: deciding a content review is a human act in the
     // workbench. The engine rejects agent principals with FORBIDDEN,

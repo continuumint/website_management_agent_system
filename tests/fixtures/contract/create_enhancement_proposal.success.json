@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "operation": "createEnhancementProposal",
+  "request": {
+    "siteUuid": "site-offline-0001",
+    "insightUuid": "ins-0001",
+    "baselineContentVersionUuid": "ver-0001",
+    "proposedText": "Draft revision of the answer paragraph.",
+    "limitations": { "sample": "two windows, one cohort", "keptVerbatim": true }
+  },
+  "data": {
+    "createEnhancementProposal": {
+      "enhancementProposal": {
+        "partitionKey": "part-offline-1",
+        "proposalUuid": "prp-0001",
+        "siteUuid": "site-offline-0001",
+        "insightUuid": "ins-0001",
+        "baselineContentVersionUuid": "ver-0001",
+        "proposedText": "Draft revision of the answer paragraph.",
+        "limitations": { "sample": "two windows, one cohort", "keptVerbatim": true },
+        "status": "proposed",
+        "revision": 0,
+        "createdBy": "agent",
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedBy": "agent",
+        "updatedAt": "2026-12-01T00:00:00Z"
+      }
+    }
+  }
+}

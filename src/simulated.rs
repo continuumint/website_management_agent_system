@@ -15,7 +15,7 @@
 //! base, receipts are sequential, and there is no wall clock, so runs
 //! and fixtures are reproducible.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -215,6 +215,77 @@ struct SimContentStore {
     /// v0.3 human decision surface binding subject hashes exactly).
     approval_by_subject: BTreeMap<String, String>,
 }
+/// The single offline tenant partition the twin serves.
+const SIM_PARTITION: &str = "part-offline-1";
+
+/// The engine's persisted-exactly statuses for a GEO observation.
+const GEO_OBSERVATION_STATUSES: [&str; 4] =
+    ["cited", "not-observed", "unavailable", "not-checked"];
+
+#[derive(Debug, Clone)]
+struct SimGeoObservation {
+    observation_uuid: String,
+    site_uuid: String,
+    query_cohort: String,
+    locale: Option<String>,
+    surface: Option<String>,
+    status: String,
+    observed_at: Option<String>,
+    citation_refs: Vec<String>,
+    evidence_notes: Option<Value>,
+    observation_hash: String,
+    partition_key: String,
+    revision: i64,
+    ordinal: u64,
+}
+
+#[derive(Debug, Clone)]
+struct SimContentInsight {
+    insight_uuid: String,
+    site_uuid: String,
+    hypothesis: String,
+    baseline_window_start: Option<String>,
+    baseline_window_end: Option<String>,
+    comparison_window_start: Option<String>,
+    comparison_window_end: Option<String>,
+    baseline_content_version_uuid: Option<String>,
+    confounder_notes: Option<Value>,
+    metrics_snapshot_uuids: Vec<String>,
+    geo_observation_uuids: Vec<String>,
+    partition_key: String,
+    revision: i64,
+    ordinal: u64,
+}
+
+#[derive(Debug, Clone)]
+struct SimEnhancementProposal {
+    proposal_uuid: String,
+    site_uuid: String,
+    insight_uuid: String,
+    baseline_content_version_uuid: String,
+    target_content_version_uuid: Option<String>,
+    proposed_text: String,
+    limitations: Option<Value>,
+    status: String,
+    partition_key: String,
+    revision: i64,
+    ordinal: u64,
+}
+
+/// Improvement/operations state (contract v0.6, E-08): observations
+/// replay on their observation hash, insights bind evidence, and
+/// proposals stay drafts until a person accepts them.
+#[derive(Debug, Default)]
+struct SimImprovementStore {
+    observations: BTreeMap<String, SimGeoObservation>,
+    observation_by_hash: BTreeMap<String, String>,
+    insights: BTreeMap<String, SimContentInsight>,
+    proposals: BTreeMap<String, SimEnhancementProposal>,
+    /// Metrics snapshot uuids registered as valid evidence (scenario
+    /// control; see `seed_metrics_snapshot_offline`).
+    metrics_snapshot_uuids: BTreeSet<String>,
+}
+
 #[derive(Debug, Clone)]
 struct SimReleaseManifest {
     manifest_uuid: String,
@@ -322,6 +393,13 @@ pub struct SimulatedEngines {
     /// while this is set. Offline the twin serves the agent runtime,
     /// so the default is the engine's agent rejection.
     decision_as_person: Mutex<bool>,
+    /// The workbench person principal for `acceptEnhancementProposal`
+    /// while this is set (offline scenario control; the twin serves
+    /// the agent runtime, so the default is the engine's rejection).
+    acceptance_as_person: Mutex<bool>,
+    /// Improvement/operations state (contract v0.6, E-08) behind the
+    /// same single-writer lock discipline as the content store.
+    improvement: Mutex<SimImprovementStore>,
 }
 
 enum OutcomeWriteError {
@@ -348,6 +426,8 @@ impl SimulatedEngines {
             content: Mutex::new(SimContentStore::default()),
             release: Mutex::new(SimReleaseStore::default()),
             decision_as_person: Mutex::new(false),
+            improvement: Mutex::new(SimImprovementStore::default()),
+            acceptance_as_person: Mutex::new(false),
         }
     }
 
@@ -2425,6 +2505,26 @@ impl SimulatedEngines {
             }
         }
     }
+    /// The evidence bound to one recorded insight (test/demo
+    /// introspection only; the metrics and geo uuids are stored
+    /// verbatim with the insight row).
+    pub fn insight_evidence(
+        &self,
+        insight_uuid: &str,
+    ) -> Option<(Vec<String>, Vec<String>)> {
+        let store = self.improvement.lock().expect("improvement store");
+        store
+            .insights
+            .get(insight_uuid)
+            .map(|insight| {
+                (
+                    insight.metrics_snapshot_uuids.clone(),
+                    insight.geo_observation_uuids.clone(),
+                )
+            })
+    }
+
+
 
     fn op_lookup_receipt(&self, variables: &Value) -> Result<Value, GatewayFailure> {
         if self.faults.lock().expect("faults").drop_receipt_lookup {
@@ -2475,9 +2575,734 @@ impl SimulatedEngines {
             "leadHandoff" => self.op_query_lead_handoff(variables),
             crate::marketing::OFFLINE_FIXTURE_INTAKE_OPERATION => self.op_intake(variables),
             crate::marketing::OFFLINE_FIXTURE_LOOKUP_OPERATION => self.op_lookup_receipt(variables),
+            "recordGeoObservation" => self.op_record_geo_observation(variables),
+            "createContentInsight" => self.op_create_content_insight(variables),
+            "createEnhancementProposal" => self.op_create_enhancement_proposal(variables),
+            "acceptEnhancementProposal" => self.op_accept_enhancement_proposal(variables),
+            "linkGithubRepository" => self.op_provisioning_guard("linkGithubRepository"),
+            "assignDomain" => self.op_provisioning_guard("assignDomain"),
+            "geoObservationList" => self.op_query_geo_observation_list(variables),
+            "contentInsightList" => self.op_query_content_insight_list(variables),
+            "enhancementProposalList" => self.op_query_enhancement_proposal_list(variables),
+            "githubRepositoryList" => self.op_query_github_repository_list(variables),
+            "domainAssignmentList" => self.op_query_domain_assignment_list(variables),
             other => Err(GatewayFailure::UnsupportedOperation(other.to_string())),
         }
     }
+    fn opt_string_list(variables: &Value, key: &str) -> Vec<String> {
+        variables
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    // -- improvement/operations twin (contract v0.6, E-08) ------------
+
+    /// Flip the offline twin into the workbench person principal for
+    /// `acceptEnhancementProposal` (offline scenario control mirroring
+    /// `record_decisions_personally`; production transports derive the
+    /// principal gateway-side).
+    pub fn accept_proposals_personally(&self, on: bool) {
+        *self
+            .acceptance_as_person
+            .lock()
+            .expect("acceptance persona") = on;
+    }
+
+    /// Register a metrics snapshot uuid (offline scenario control: the
+    /// v0.5 measurement writer is not on the agent surface, so the
+    /// twin holds snapshots only as validated insight evidence).
+    pub fn seed_metrics_snapshot_offline(&self, snapshot_uuid: &str) {
+        self.improvement
+            .lock()
+            .expect("improvement store")
+            .metrics_snapshot_uuids
+            .insert(snapshot_uuid.to_string());
+    }
+
+    /// Plant one geo observation row for a FOREIGN tenant partition
+    /// (offline scenario control: the twin serves one partition, so a
+    /// wrong-partition owner is only distinguishable when planted).
+    pub fn seed_foreign_partition_observation(
+        &self,
+        observation_uuid: &str,
+        site_uuid: &str,
+        status: &str,
+    ) {
+        let mut store = self.improvement.lock().expect("improvement store");
+        store.observations.insert(
+            observation_uuid.to_string(),
+            SimGeoObservation {
+                observation_uuid: observation_uuid.to_string(),
+                site_uuid: site_uuid.to_string(),
+                query_cohort: "seeded".to_string(),
+                locale: None,
+                surface: None,
+                status: status.to_string(),
+                observed_at: None,
+                citation_refs: Vec::new(),
+                evidence_notes: None,
+                observation_hash: format!("seeded-{observation_uuid}"),
+                partition_key: "part-foreign-9".to_string(),
+                revision: 0,
+                ordinal: self.tick(),
+            },
+        );
+    }
+
+    fn geo_observation_value(observation: &SimGeoObservation) -> Value {
+        serde_json::json!({
+            "partitionKey": observation.partition_key,
+            "observationHash": observation.observation_hash,
+            "observationUuid": observation.observation_uuid,
+            "siteUuid": observation.site_uuid,
+            "queryCohort": observation.query_cohort,
+            "locale": observation.locale,
+            "surface": observation.surface,
+            "status": observation.status,
+            "observedAt": observation.observed_at,
+            "citationRefs": observation.citation_refs,
+            "evidenceNotes": observation.evidence_notes,
+            "revision": observation.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(observation.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(observation.ordinal),
+        })
+    }
+
+    fn content_insight_value(insight: &SimContentInsight) -> Value {
+        serde_json::json!({
+            "partitionKey": insight.partition_key,
+            "insightUuid": insight.insight_uuid,
+            "siteUuid": insight.site_uuid,
+            "hypothesis": insight.hypothesis,
+            "baselineWindowStart": insight.baseline_window_start,
+            "baselineWindowEnd": insight.baseline_window_end,
+            "comparisonWindowStart": insight.comparison_window_start,
+            "comparisonWindowEnd": insight.comparison_window_end,
+            "baselineContentVersionUuid": insight.baseline_content_version_uuid,
+            "confounderNotes": insight.confounder_notes,
+            "revision": insight.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(insight.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(insight.ordinal),
+        })
+    }
+
+    fn enhancement_proposal_value(proposal: &SimEnhancementProposal) -> Value {
+        serde_json::json!({
+            "partitionKey": proposal.partition_key,
+            "proposalUuid": proposal.proposal_uuid,
+            "siteUuid": proposal.site_uuid,
+            "insightUuid": proposal.insight_uuid,
+            "baselineContentVersionUuid": proposal.baseline_content_version_uuid,
+            "targetContentVersionUuid": proposal.target_content_version_uuid,
+            "proposedText": proposal.proposed_text,
+            "limitations": proposal.limitations,
+            "status": proposal.status,
+            "revision": proposal.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(proposal.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(proposal.ordinal),
+        })
+    }
+
+    /// The engine's `observation_hash_for`: canonical hash over
+    /// (site, cohort, locale, surface, status, observed_at). An
+    /// identical call replays the stored row.
+    fn geo_observation_hash(variables: &Value) -> String {
+        content_hash(&serde_json::json!({
+            "site_uuid": string_arg(variables, "siteUuid"),
+            "query_cohort": string_arg(variables, "queryCohort").trim(),
+            "locale": Self::opt_string_arg(variables, "locale"),
+            "surface": Self::opt_string_arg(variables, "surface"),
+            "status": string_arg(variables, "status").trim(),
+            "observed_at": Self::opt_string_arg(variables, "observedAt"),
+        }))
+    }
+
+    fn op_record_geo_observation(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let status = string_arg(variables, "status").trim().to_string();
+        if !GEO_OBSERVATION_STATUSES.contains(&status.as_str()) {
+            return Ok(Self::error_envelope(
+                "recordGeoObservation",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!(
+                        "status must be one of ['cited', 'not-observed', 'unavailable', 'not-checked']; got {status:?}"
+                    ),
+                ),
+            ));
+        }
+        let hash = Self::geo_observation_hash(variables);
+        let mut store = self.improvement.lock().expect("improvement store");
+        if let Some(existing) = store.observation_by_hash.get(&hash).cloned() {
+            let row = store.observations.get(&existing).expect("indexed observation");
+            return Ok(serde_json::json!({
+                "recordGeoObservation": {
+                    "geoObservation": Self::geo_observation_value(row),
+                    "replayed": true,
+                }
+            }));
+        }
+        let observation = SimGeoObservation {
+            observation_uuid: format!("geo-{:016x}", self.tick()),
+            site_uuid: string_arg(variables, "siteUuid"),
+            query_cohort: string_arg(variables, "queryCohort").trim().to_string(),
+            locale: Self::opt_string_arg(variables, "locale"),
+            surface: Self::opt_string_arg(variables, "surface"),
+            status,
+            observed_at: Self::opt_string_arg(variables, "observedAt"),
+            citation_refs: variables
+                .get("citationRefs")
+                .and_then(Value::as_array)
+                .map(|refs| {
+                    refs.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|reference| !reference.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            evidence_notes: variables.get("evidenceNotes").cloned(),
+            observation_hash: hash,
+            partition_key: SIM_PARTITION.to_string(),
+            revision: 0,
+            ordinal: self.tick(),
+        };
+        let value = Self::geo_observation_value(&observation);
+        store
+            .observation_by_hash
+            .insert(observation.observation_hash.clone(), observation.observation_uuid.clone());
+        store
+            .observations
+            .insert(observation.observation_uuid.clone(), observation);
+        Ok(serde_json::json!({
+            "recordGeoObservation": { "geoObservation": value, "replayed": false }
+        }))
+    }
+
+    fn op_create_content_insight(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let hypothesis = string_arg(variables, "hypothesis").trim().to_string();
+        if hypothesis.is_empty() {
+            return Ok(Self::error_envelope(
+                "createContentInsight",
+                Self::structured_error("CONFLICT", "hypothesis must be non-empty"),
+            ));
+        }
+        let (baseline_start, baseline_end) = (
+            Self::opt_string_arg(variables, "baselineWindowStart"),
+            Self::opt_string_arg(variables, "baselineWindowEnd"),
+        );
+        let (comparison_start, comparison_end) = (
+            Self::opt_string_arg(variables, "comparisonWindowStart"),
+            Self::opt_string_arg(variables, "comparisonWindowEnd"),
+        );
+        for (start, end, label) in [
+            (&baseline_start, &baseline_end, "baseline_window"),
+            (&comparison_start, &comparison_end, "comparison_window"),
+        ] {
+            if let (Some(start), Some(end)) = (start, end) {
+                if start > end {
+                    return Ok(Self::error_envelope(
+                        "createContentInsight",
+                        Self::structured_error(
+                            "CONFLICT",
+                            format!("{label}_start must not be after {label}_end"),
+                        ),
+                    ));
+                }
+            }
+        }
+        let joins = [
+            (
+                "metrics_snapshot",
+                Self::opt_string_list(variables, "metricsSnapshotUuids"),
+            ),
+            (
+                "geo_observation",
+                Self::opt_string_list(variables, "geoObservationUuids"),
+            ),
+        ];
+        let (metrics_snapshot_uuids, geo_observation_uuids) =
+            (joins[0].1.clone(), joins[1].1.clone());
+        let mut store = self.improvement.lock().expect("improvement store");
+        for (evidence_type, uuids) in joins {
+            for uuid in uuids {
+                if evidence_type == "geo_observation" {
+                    let Some(row) = store.observations.get(&uuid).cloned() else {
+                        return Ok(Self::error_envelope(
+                            "createContentInsight",
+                            Self::structured_error(
+                                "CONFLICT",
+                                format!("geo_observation {uuid:?} does not exist"),
+                            ),
+                        ));
+                    };
+                    if row.partition_key != SIM_PARTITION {
+                        return Ok(Self::error_envelope(
+                            "createContentInsight",
+                            Self::structured_error(
+                                "TENANT_SCOPE_INVALID",
+                                format!(
+                                    "geo_observation {uuid:?} belongs to another tenant partition"
+                                ),
+                            ),
+                        ));
+                    }
+                } else if !store.metrics_snapshot_uuids.contains(&uuid) {
+                    return Ok(Self::error_envelope(
+                        "createContentInsight",
+                        Self::structured_error(
+                            "CONFLICT",
+                            format!("metrics_snapshot {uuid:?} does not exist"),
+                        ),
+                    ));
+                }
+            }
+        }
+        let insight = SimContentInsight {
+            insight_uuid: format!("ins-{:016x}", self.tick()),
+            site_uuid: string_arg(variables, "siteUuid"),
+            hypothesis,
+            baseline_window_start: baseline_start,
+            baseline_window_end: baseline_end,
+            comparison_window_start: comparison_start,
+            comparison_window_end: comparison_end,
+            baseline_content_version_uuid: Self::opt_string_arg(
+                variables,
+                "baselineContentVersionUuid",
+            ),
+            confounder_notes: variables.get("confounderNotes").cloned(),
+            metrics_snapshot_uuids,
+            geo_observation_uuids,
+            partition_key: SIM_PARTITION.to_string(),
+            revision: 0,
+            ordinal: self.tick(),
+        };
+        let value = Self::content_insight_value(&insight);
+        store
+            .insights
+            .insert(insight.insight_uuid.clone(), insight);
+        Ok(serde_json::json!({
+            "createContentInsight": { "contentInsight": value }
+        }))
+    }
+
+    fn op_create_enhancement_proposal(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let insight_uuid = string_arg(variables, "insightUuid");
+        let mut store = self.improvement.lock().expect("improvement store");
+        let insight = match store.insights.get(&insight_uuid).cloned() {
+            Some(insight) if insight.partition_key == SIM_PARTITION => insight,
+            Some(_) => {
+                return Ok(Self::error_envelope(
+                    "createEnhancementProposal",
+                    Self::structured_error(
+                        "TENANT_SCOPE_INVALID",
+                        format!(
+                            "content insight {insight_uuid:?} belongs to another tenant partition"
+                        ),
+                    ),
+                ));
+            }
+            None => {
+                return Ok(Self::error_envelope(
+                    "createEnhancementProposal",
+                    Self::structured_error(
+                        "CONFLICT",
+                        format!("content insight {insight_uuid:?} does not exist"),
+                    ),
+                ));
+            }
+        };
+        let baseline_uuid = string_arg(variables, "baselineContentVersionUuid");
+        let target_uuid = Self::opt_string_arg(variables, "targetContentVersionUuid");
+        {
+            let content = self.content.lock().expect("content store");
+            for uuid in [Some(&baseline_uuid), target_uuid.as_ref()] {
+                if let Some(uuid) = uuid {
+                    if !content.versions.contains_key(uuid) {
+                        return Ok(Self::error_envelope(
+                            "createEnhancementProposal",
+                            Self::structured_error(
+                                "CONFLICT",
+                                format!("content version {uuid:?} does not exist"),
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        let proposed_text = string_arg(variables, "proposedText").trim().to_string();
+        if proposed_text.is_empty() {
+            return Ok(Self::error_envelope(
+                "createEnhancementProposal",
+                Self::structured_error("CONFLICT", "proposed_text must be non-empty"),
+            ));
+        }
+        // Stale-chain guard: a changed recorded insight baseline
+        // invalidates the proposal's own binding (an insight that
+        // recorded no baseline leaves the proposal binding governing).
+        if let Some(recorded) = &insight.baseline_content_version_uuid {
+            if recorded != &baseline_uuid {
+                return Ok(Self::error_envelope(
+                    "createEnhancementProposal",
+                    Self::structured_error(
+                        "STALE_SUBJECT",
+                        format!(
+                            "insight {insight_uuid:?} moved off the baseline the proposal bound"
+                        ),
+                    ),
+                ));
+            }
+        }
+        let proposal = SimEnhancementProposal {
+            proposal_uuid: format!("prp-{:016x}", self.tick()),
+            site_uuid: string_arg(variables, "siteUuid"),
+            insight_uuid,
+            baseline_content_version_uuid: baseline_uuid,
+            target_content_version_uuid: target_uuid,
+            proposed_text,
+            limitations: variables.get("limitations").cloned(),
+            // A proposal is an evidence-bound draft routed to human
+            // review; the twin never flips it to accepted on this path.
+            status: "proposed".to_string(),
+            partition_key: SIM_PARTITION.to_string(),
+            revision: 0,
+            ordinal: self.tick(),
+        };
+        let value = Self::enhancement_proposal_value(&proposal);
+        store
+            .proposals
+            .insert(proposal.proposal_uuid.clone(), proposal);
+        Ok(serde_json::json!({
+            "createEnhancementProposal": { "enhancementProposal": value }
+        }))
+    }
+
+    /// Person-path `acceptEnhancementProposal` (the human in the
+    /// workbench): flips the proposal to `accepted` under the CAS
+    /// revision guard and writes the proposed text as a DRAFT
+    /// revision (a draft, never a new content version). The approvedBy
+    /// trap fires before any guard ordering shortcut; agent principals
+    /// are always FORBIDDEN.
+    fn op_accept_enhancement_proposal(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        if !*self
+            .acceptance_as_person
+            .lock()
+            .expect("acceptance persona")
+        {
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "agent principals must not accept enhancement proposals; \
+                     a person accepts in the workbench (HUMAN_DECISION_MUTATIONS)",
+                ),
+            ));
+        }
+        if Self::opt_string_arg(variables, "approvedBy").is_some() {
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "approved_by is not accepted; the acceptance authority is the \
+                     authenticated gateway principal",
+                ),
+            ));
+        }
+        let proposal_uuid = string_arg(variables, "proposalUuid");
+        let mut store = self.improvement.lock().expect("improvement store");
+        let Some(proposal) = store.proposals.get(&proposal_uuid).cloned() else {
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    format!(
+                        "enhancement proposal {proposal_uuid:?} is not usable in this tenant partition"
+                    ),
+                ),
+            ));
+        };
+        if proposal.partition_key != SIM_PARTITION {
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    "the enhancement proposal belongs to another tenant partition",
+                ),
+            ));
+        }
+        if let Some(expected) = Self::opt_i64(variables, "expectedRevision") {
+            if proposal.revision != expected {
+                return Ok(Self::error_envelope(
+                    "acceptEnhancementProposal",
+                    Self::structured_error(
+                        "STALE_SUBJECT",
+                        format!(
+                            "enhancement proposal {proposal_uuid:?} changed since it was read (expected revision {expected}, found {})",
+                            proposal.revision
+                        ),
+                    ),
+                ));
+            }
+        }
+        if proposal.status != "proposed" {
+            let status = proposal.status.clone();
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "STALE_SUBJECT",
+                    format!(
+                        "enhancement proposal {proposal_uuid:?} is no longer proposed (status {status})"
+                    ),
+                ),
+            ));
+        }
+        let Some(insight) = store.insights.get(&proposal.insight_uuid).cloned() else {
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    "the proposal's content insight is not in this tenant partition",
+                ),
+            ));
+        };
+        if insight.baseline_content_version_uuid.as_deref()
+            != Some(proposal.baseline_content_version_uuid.as_str())
+        {
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "STALE_SUBJECT",
+                    format!(
+                        "insight {:?} moved off the baseline the proposal bound",
+                        proposal.insight_uuid
+                    ),
+                ),
+            ));
+        }
+        // The proposal is only as good as the chain it bound.
+        let mut content = self.content.lock().expect("content store");
+        let version_uuid = proposal
+            .target_content_version_uuid
+            .clone()
+            .unwrap_or_else(|| proposal.baseline_content_version_uuid.clone());
+        let Some(version) = content.versions.get(&version_uuid).cloned() else {
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "STALE_SUBJECT",
+                    "the version the proposal was bound to is gone; the proposal is stale",
+                ),
+            ));
+        };
+        let Some(document) = content.documents.get(&version.document_uuid) else {
+            return Ok(Self::error_envelope(
+                "acceptEnhancementProposal",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    "the proposal's baseline document no longer exists in this tenant partition",
+                ),
+            ));
+        };
+        let locale_content = SimLocaleContent {
+            locale_content_uuid: format!("loc-{:016x}", self.tick()),
+            site_uuid: proposal.site_uuid.clone(),
+            document_uuid: document.document_uuid.clone(),
+            locale: version.locale.clone(),
+            content: serde_json::json!({ "body": proposal.proposed_text }),
+            revision: 1,
+            ordinal: self.tick(),
+        };
+        let locale_value = serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "localeContentUuid": locale_content.locale_content_uuid,
+            "siteUuid": locale_content.site_uuid,
+            "documentUuid": locale_content.document_uuid,
+            "locale": locale_content.locale,
+            "status": "draft",
+            "content": locale_content.content,
+            "revision": locale_content.revision,
+            "source": "accept_enhancement_proposal",
+        });
+        let document_value = Self::content_document_value(document);
+        content
+            .locale_contents
+            .insert(locale_content.locale_content_uuid.clone(), locale_content);
+        let document = content
+            .documents
+            .get_mut(&version.document_uuid)
+            .expect("checked above");
+        document.revision += 1;
+        let proposal = store
+            .proposals
+            .get_mut(&proposal_uuid)
+            .expect("checked above");
+        proposal.status = "accepted".to_string();
+        proposal.revision += 1;
+        let proposal_value = Self::enhancement_proposal_value(proposal);
+        Ok(serde_json::json!({
+            "acceptEnhancementProposal": {
+                "enhancementProposal": proposal_value,
+                "contentDocument": document_value,
+                "localeContent": locale_value,
+            }
+        }))
+    }
+
+    /// Provisioning (`linkGithubRepository` / `assignDomain`) is
+    /// person-only: the agent surface never performs mapping writes.
+    fn op_provisioning_guard(&self, operation: &str) -> Result<Value, GatewayFailure> {
+        Ok(Self::error_envelope(
+            operation,
+            Self::structured_error(
+                "FORBIDDEN",
+                format!(
+                    "{operation} is person-only provisioning; agent principals must not \
+                     perform provisioning mappings"
+                ),
+            ),
+        ))
+    }
+
+    fn op_query_geo_observation_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let status = Self::opt_string_arg(variables, "status");
+        let (limit, page, total, items) = {
+            let store = self.improvement.lock().expect("improvement store");
+            let items: Vec<Value> = store
+                .observations
+                .values()
+                .filter(|observation| {
+                    observation.partition_key == SIM_PARTITION
+                        && site_uuid.as_deref().map_or(true, |s| observation.site_uuid == s)
+                        && status.as_deref().map_or(true, |s| observation.status == s)
+                })
+                .map(|observation| Self::geo_observation_value(observation))
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "geoObservationList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "geoObservationList": items,
+            }
+        }))
+    }
+
+    fn op_query_content_insight_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let (limit, page, total, items) = {
+            let store = self.improvement.lock().expect("improvement store");
+            let items: Vec<Value> = store
+                .insights
+                .values()
+                .filter(|insight| {
+                    insight.partition_key == SIM_PARTITION
+                        && site_uuid.as_deref().map_or(true, |s| insight.site_uuid == s)
+                })
+                .map(|insight| Self::content_insight_value(insight))
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "contentInsightList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "contentInsightList": items,
+            }
+        }))
+    }
+
+    fn op_query_enhancement_proposal_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let status = Self::opt_string_arg(variables, "status");
+        let (limit, page, total, items) = {
+            let store = self.improvement.lock().expect("improvement store");
+            let items: Vec<Value> = store
+                .proposals
+                .values()
+                .filter(|proposal| {
+                    proposal.partition_key == SIM_PARTITION
+                        && site_uuid.as_deref().map_or(true, |s| proposal.site_uuid == s)
+                        && status.as_deref().map_or(true, |s| proposal.status == s)
+                })
+                .map(|proposal| Self::enhancement_proposal_value(proposal))
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "enhancementProposalList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "enhancementProposalList": items,
+            }
+        }))
+    }
+
+    fn op_query_github_repository_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let (limit, page, total, items) = Self::paginate(
+            Vec::new(),
+            Self::opt_i64(variables, "pageNumber"),
+            Self::opt_i64(variables, "limit"),
+        );
+        Ok(serde_json::json!({
+            "githubRepositoryList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "githubRepositoryList": items,
+            }
+        }))
+    }
+
+    fn op_query_domain_assignment_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let (limit, page, total, items) = Self::paginate(
+            Vec::new(),
+            Self::opt_i64(variables, "pageNumber"),
+            Self::opt_i64(variables, "limit"),
+        );
+        Ok(serde_json::json!({
+            "domainAssignmentList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "domainAssignmentList": items,
+            }
+        }))
+    }
+
+
 }
 
 impl Transport for SimulatedEngines {

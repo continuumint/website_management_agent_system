@@ -37,6 +37,7 @@ use crate::assistant::{
     lead_submit::{FinalOutcome, LeadSubmitOutcome},
 };
 use crate::content::ContentRuntime;
+use crate::performance::PerformanceRuntime;
 use crate::gateway::Transport;
 use crate::release::{phase_of, DeployRunPhase, ReleaseRuntime};
 
@@ -94,6 +95,13 @@ pub enum Command {
     Release {
         #[command(subcommand)]
         cmd: ReleaseCmd,
+    },
+    /// Agent performance surface (contract v0.6): GEO observations,
+    /// insights and enhancement drafts. Authoring only: acceptance is
+    /// human-only and provisioning is never on this surface.
+    Performance {
+        #[command(subcommand)]
+        cmd: PerformanceCmd,
     },
 }
 
@@ -207,6 +215,102 @@ pub enum ContentCmd {
         version_source_type: Option<String>,
         #[arg(long)]
         version_source_ref: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Agent performance surface (contract v0.6): GEO observations,
+/// content insights and enhancement drafts. Every write defaults to
+/// preview; `--apply` executes. No command accepts a proposal and none
+/// performs provisioning: acceptance is human-only and provisioning is
+/// person-only.
+#[derive(Debug, Parser)]
+pub enum PerformanceCmd {
+    /// Record one GEO citation observation (`recordGeoObservation`).
+    /// The status is persisted exactly; an identical call replays.
+    Observe {
+        #[arg(long)]
+        site: String,
+        #[arg(long = "query-cohort")]
+        query_cohort: String,
+        /// Persisted exactly: cited | not-observed | unavailable |
+        /// not-checked (unavailability is never converted to a score).
+        #[arg(long)]
+        status: String,
+        /// Comma-separated citation refs (optional provenance).
+        #[arg(long = "citation-refs", default_value = "")]
+        citation_refs: String,
+        #[arg(long)]
+        locale: Option<String>,
+        #[arg(long)]
+        surface: Option<String>,
+        /// ISO-8601 timestamp for the observation.
+        #[arg(long = "observed-at")]
+        observed_at: Option<String>,
+        /// Evidence notes JSON: inline JSON, or `@file.json`.
+        #[arg(long = "evidence-notes")]
+        evidence_notes: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Author a content insight over recorded evidence
+    /// (`createContentInsight`). Windows and confounder notes are
+    /// stored verbatim; the hypothesis is stored as given, never
+    /// rewritten into a causal claim.
+    Insight {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        hypothesis: String,
+        /// Comma-separated geo observation uuids (must be recorded).
+        #[arg(long = "observation-uuids")]
+        observation_uuids: String,
+        /// Comma-separated metrics snapshot uuids.
+        #[arg(long = "metrics-snapshot-uuids")]
+        metrics_snapshot_uuids: String,
+        #[arg(long = "baseline-window-start")]
+        baseline_window_start: Option<String>,
+        #[arg(long = "baseline-window-end")]
+        baseline_window_end: Option<String>,
+        #[arg(long = "comparison-window-start")]
+        comparison_window_start: Option<String>,
+        #[arg(long = "comparison-window-end")]
+        comparison_window_end: Option<String>,
+        /// The baseline content version binding, if the evidence has one.
+        #[arg(long = "baseline-version")]
+        baseline_version: Option<String>,
+        /// Confounder notes JSON: inline JSON, or `@file.json`.
+        #[arg(long = "confounder-notes")]
+        confounder_notes: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Author an evidence-bound enhancement draft
+    /// (`createEnhancementProposal`). The draft stays `proposed` and
+    /// is routed to human review; no command accepts it.
+    Propose {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        insight: String,
+        #[arg(long = "baseline-version")]
+        baseline_version: String,
+        /// Proposed text: inline string, or `@file.txt`.
+        #[arg(long = "proposed-text")]
+        proposed_text: String,
+        /// Optional target version; the proposal binds it exactly.
+        #[arg(long = "target-version")]
+        target_version: Option<String>,
+        /// Limitations JSON: inline JSON, or `@file.json`.
+        #[arg(long)]
+        limitations: Option<String>,
         #[arg(long)]
         apply: bool,
         #[arg(long)]
@@ -456,6 +560,8 @@ pub struct Runtime {
     /// The release runtime over the same transport (offline tenant
     /// HMAC secret; live transport refuses before this is used).
     pub release: ReleaseRuntime,
+    /// The performance runtime over the same transport.
+    pub performance: PerformanceRuntime,
     /// The offline engines when `--transport offline` (demo/test
     /// introspection); `None` for other transports.
     pub offline: Option<Arc<SimulatedEngines>>,
@@ -468,11 +574,13 @@ fn runtime_from_engines(policy: VerifiedPolicy, engines: Arc<SimulatedEngines>) 
         .with_offline_marketing_contract();
     let content = ContentRuntime::new(orchestrator.website.clone());
     let release = ReleaseRuntime::new(orchestrator.website.clone(), SIM_TENANT_SECRET.to_vec());
+    let performance = PerformanceRuntime::new(orchestrator.website.clone());
     Runtime {
         policy,
         orchestrator,
         content,
         release,
+        performance,
         offline: Some(engines),
     }
 }
@@ -532,6 +640,7 @@ pub fn run_parsed(cli: Result<Cli, WmsError>) -> Result<CommandResult, WmsError>
         Command::Leads { cmd } => run_leads(&runtime, cmd),
         Command::Content { cmd } => run_content(&runtime, cmd),
         Command::Release { cmd } => run_release(&runtime, cmd),
+        Command::Performance { cmd } => run_performance(&runtime, cmd),
     }
 }
 
@@ -572,6 +681,7 @@ fn run_parsed_without_runtime(
         Command::Leads { cmd } => run_leads(&runtime, cmd),
         Command::Content { cmd } => run_content(&runtime, cmd),
         Command::Release { cmd } => run_release(&runtime, cmd),
+        Command::Performance { cmd } => run_performance(&runtime, cmd),
     }
 }
 
@@ -1937,3 +2047,341 @@ fn run_release(runtime: &Runtime, cmd: &ReleaseCmd) -> Result<CommandResult, Wms
         }
     }
 }
+
+// -- performance group (contract v0.6, A-07) --------------------------------
+
+fn split_csv_list(value: &str, what: &str) -> Result<Vec<String>, WmsError> {
+    let items: Vec<String> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect();
+    if value.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    if items.is_empty() {
+        return Err(WmsError::InvalidInput(format!(
+            "{what} carried no usable entries"
+        )));
+    }
+    Ok(items)
+}
+fn read_text_arg(value: &str, what: &str) -> Result<String, WmsError> {
+    match value.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|error| WmsError::InvalidInput(format!("{what} file {path:?} unreadable: {error}"))),
+        None => Ok(value.to_string()),
+    }
+}
+fn render_observation(outcome: &ObservationOutcome, json: bool) -> CommandResult {
+    let observation = &outcome.observation;
+    let payload = serde_json::json!({
+        "observationUuid": observation.observation_uuid,
+        "observationHash": observation.observation_hash,
+        "siteUuid": observation.site_uuid,
+        "queryCohort": observation.query_cohort,
+        "status": observation.status,
+        "observedAt": observation.observed_at,
+        "citationRefs": observation.citation_refs,
+        "replayed": outcome.replayed,
+    });
+    if json {
+        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    }
+    let lines = vec![
+        format!(
+            "observation={:?} status={:?} cohort={:?} replayed={}",
+            observation.observation_uuid.clone().unwrap_or_default(),
+            observation.status.clone().unwrap_or_default(),
+            observation.query_cohort.clone().unwrap_or_default(),
+            outcome.replayed,
+        ),
+        format!(
+            "citations=[{}] recorded_at={:?}",
+            observation
+                .citation_refs
+                .clone()
+                .unwrap_or_default()
+                .join(","),
+            observation.observed_at.clone().unwrap_or_default(),
+        ),
+    ];
+    CommandResult::ok(lines, payload)
+}
+fn render_insight(outcome: &InsightOutcome, json: bool) -> CommandResult {
+    let insight = &outcome.insight;
+    let payload = serde_json::json!({
+        "insightUuid": insight.insight_uuid,
+        "siteUuid": insight.site_uuid,
+        "hypothesis": insight.hypothesis,
+        "baselineWindowStart": insight.baseline_window_start,
+        "baselineWindowEnd": insight.baseline_window_end,
+        "comparisonWindowStart": insight.comparison_window_start,
+        "comparisonWindowEnd": insight.comparison_window_end,
+        "baselineContentVersionUuid": insight.baseline_content_version_uuid,
+        "confounderNotes": insight.confounder_notes,
+        "evidenceCount": outcome.evidence.len(),
+    });
+    if json {
+        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    }
+    let lines = vec![
+        format!(
+            "insight={:?} hypothesis={:?}",
+            insight.insight_uuid.clone().unwrap_or_default(),
+            insight.hypothesis.clone().unwrap_or_default(),
+        ),
+        format!(
+            "baseline_window={:?}..{:?} comparison_window={:?}..{:?}",
+            insight.baseline_window_start.clone().unwrap_or_default(),
+            insight.baseline_window_end.clone().unwrap_or_default(),
+            insight.comparison_window_start.clone().unwrap_or_default(),
+            insight.comparison_window_end.clone().unwrap_or_default(),
+        ),
+        format!(
+            "confounders={} evidence_count={}",
+            if insight.confounder_notes.is_some() { "stored verbatim" } else { "none" },
+            outcome.evidence.len(),
+        ),
+        "note: the insight records the stated hypothesis and windows verbatim; outcomes are routed to human review".to_string(),
+    ];
+    CommandResult::ok(lines, payload)
+}
+fn render_proposal(outcome: &ProposalOutcome, json: bool) -> CommandResult {
+    let proposal = &outcome.proposal;
+    let payload = serde_json::json!({
+        "proposalUuid": proposal.proposal_uuid,
+        "insightUuid": proposal.insight_uuid,
+        "baselineContentVersionUuid": proposal.baseline_content_version_uuid,
+        "targetContentVersionUuid": proposal.target_content_version_uuid,
+        "status": proposal.status,
+        "limitations": proposal.limitations,
+    });
+    if json {
+        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    }
+    let lines = vec![
+        format!(
+            "proposal={:?} status={:?} (routed to human review; no agent path accepts it)",
+            proposal.proposal_uuid.clone().unwrap_or_default(),
+            proposal.status.clone().unwrap_or_default(),
+        ),
+        format!(
+            "binds insight={:?} baseline={:?} target={:?}",
+            proposal.insight_uuid.clone().unwrap_or_default(),
+            proposal.baseline_content_version_uuid.clone().unwrap_or_default(),
+            proposal.target_content_version_uuid.clone().unwrap_or_default(),
+        ),
+        format!(
+            "limitations={}",
+            if proposal.limitations.is_some() { "stored verbatim" } else { "none" },
+        ),
+    ];
+    CommandResult::ok(lines, payload)
+}
+
+use crate::performance::{InsightOutcome, ObservationOutcome, ProposalOutcome};
+
+use crate::gateway::website_engine::{
+    CreateContentInsightArgs, CreateEnhancementProposalArgs, RecordGeoObservationArgs,
+};
+
+/// The engine's persisted-exactly observation statuses (plan §8:
+/// unavailability is never converted into a score or a zero).
+const OBSERVATION_STATUSES: [&str; 4] =
+    ["cited", "not-observed", "unavailable", "not-checked"];
+
+fn run_performance(runtime: &Runtime, cmd: &PerformanceCmd) -> Result<CommandResult, WmsError> {
+    match cmd {
+        PerformanceCmd::Observe {
+            site,
+            query_cohort,
+            status,
+            citation_refs,
+            locale,
+            surface,
+            observed_at,
+            evidence_notes,
+            apply,
+            json,
+        } => {
+            if !OBSERVATION_STATUSES.contains(&status.as_str()) {
+                return Err(WmsError::InvalidInput(format!(
+                    "status must be one of ['cited', 'not-observed', 'unavailable', \
+                     'not-checked']; got {status:?}"
+                )));
+            }
+            let citations = split_csv_list(citation_refs, "--citation-refs")?;
+            let notes = match evidence_notes.as_deref() {
+                Some(raw) => Some(parse_json_arg(raw, "evidence notes")?),
+                None => None,
+            };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: recordGeoObservation (status is persisted exactly)".to_string(),
+                        format!("observation: site={site} cohort={query_cohort:?} status={status:?}"),
+                        format!("citations: [{}] notes: {}", citations.join(","), notes.is_some()),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "recordGeoObservation",
+                        "status": status,
+                        "citationRefs": citations,
+                    }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let outcome = tokio.block_on(async {
+                runtime
+                    .performance
+                    .record_observation(RecordGeoObservationArgs {
+                        site_uuid: site.clone(),
+                        query_cohort: query_cohort.clone(),
+                        status: status.clone(),
+                        citation_refs: citations.clone(),
+                        locale: locale.clone(),
+                        surface: surface.clone(),
+                        observed_at: observed_at.clone(),
+                        evidence_notes: notes,
+                    })
+                    .await
+            })?;
+            Ok(render_observation(&outcome, *json))
+        }
+        PerformanceCmd::Insight {
+            site,
+            hypothesis,
+            observation_uuids,
+            metrics_snapshot_uuids,
+            baseline_window_start,
+            baseline_window_end,
+            comparison_window_start,
+            comparison_window_end,
+            baseline_version,
+            confounder_notes,
+            apply,
+            json,
+        } => {
+            let hypothesis = hypothesis.trim().to_string();
+            if hypothesis.is_empty() {
+                return Err(WmsError::InvalidInput("hypothesis must be non-empty".to_string()));
+            }
+            let observations = split_csv_list(observation_uuids, "--observation-uuids")?;
+            if observations.is_empty() {
+                return Err(WmsError::InvalidInput(
+                    "an insight must reference at least one recorded geo observation \
+                     (--observation-uuids)"
+                        .to_string(),
+                ));
+            }
+            let metrics = split_csv_list(metrics_snapshot_uuids, "--metrics-snapshot-uuids")?;
+            let confounders = match confounder_notes.as_deref() {
+                Some(raw) => Some(parse_json_arg(raw, "confounder notes")?),
+                None => None,
+            };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: createContentInsight (windows and confounder notes stored \
+                         verbatim)"
+                            .to_string(),
+                        format!("insight: site={site} hypothesis={hypothesis:?}"),
+                        format!(
+                            "evidence: observations=[{}] metrics=[{}]",
+                            observations.join(","),
+                            metrics.join(","),
+                        ),
+                        format!(
+                            "windows: baseline={baseline_window_start:?}..{baseline_window_end:?} \
+                             comparison={comparison_window_start:?}..{comparison_window_end:?}"
+                        ),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "createContentInsight",
+                        "observationUuids": observations,
+                        "metricsSnapshotUuids": metrics,
+                    }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let outcome = tokio.block_on(async {
+                runtime
+                    .performance
+                    .build_insight(CreateContentInsightArgs {
+                        site_uuid: site.clone(),
+                        hypothesis: hypothesis.clone(),
+                        geo_observation_uuids: observations.clone(),
+                        metrics_snapshot_uuids: metrics.clone(),
+                        baseline_window_start: baseline_window_start.clone(),
+                        baseline_window_end: baseline_window_end.clone(),
+                        comparison_window_start: comparison_window_start.clone(),
+                        comparison_window_end: comparison_window_end.clone(),
+                        baseline_content_version_uuid: baseline_version.clone(),
+                        confounder_notes: confounders,
+                    })
+                    .await
+            })?;
+            Ok(render_insight(&outcome, *json))
+        }
+        PerformanceCmd::Propose {
+            site,
+            insight,
+            baseline_version,
+            proposed_text,
+            target_version,
+            limitations,
+            apply,
+            json,
+        } => {
+            let text = read_text_arg(proposed_text, "proposed text")?;
+            let text = text.trim().to_string();
+            if text.is_empty() {
+                return Err(WmsError::InvalidInput("proposed_text must be non-empty".to_string()));
+            }
+            let limits = match limitations.as_deref() {
+                Some(raw) => Some(parse_json_arg(raw, "limitations")?),
+                None => None,
+            };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: createEnhancementProposal (an evidence-bound draft routed to \
+                         human review; no command accepts it)"
+                            .to_string(),
+                        format!("proposal: site={site} insight={insight:?}"),
+                        format!("binds: baseline={baseline_version:?} target={target_version:?}"),
+                        format!("proposed_text: {} chars, limitations: {}", text.len(), limits.is_some()),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "createEnhancementProposal",
+                        "insightUuid": insight,
+                        "baselineContentVersionUuid": baseline_version,
+                    }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let outcome = tokio.block_on(async {
+                runtime
+                    .performance
+                    .propose_enhancement(CreateEnhancementProposalArgs {
+                        site_uuid: site.clone(),
+                        insight_uuid: insight.clone(),
+                        baseline_content_version_uuid: baseline_version.clone(),
+                        proposed_text: text,
+                        target_content_version_uuid: target_version.clone(),
+                        limitations: limits,
+                    })
+                    .await
+            })?;
+            Ok(render_proposal(&outcome, *json))
+        }
+    }
+}
+

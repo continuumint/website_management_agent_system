@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "operation": "contentInsightList",
+  "request": { "siteUuid": "site-offline-0001" },
+  "data": {
+    "contentInsightList": {
+      "pageSize": 10,
+      "pageNumber": 1,
+      "total": 1,
+      "contentInsightList": [
+        {
+          "insightUuid": "ins-0001",
+          "hypothesis": "The cited page answers the cohort query; coverage depends on crawl freshness.",
+          "baselineWindowStart": "2026-11-01T00:00:00Z",
+          "baselineWindowEnd": "2026-11-14T00:00:00Z",
+          "comparisonWindowStart": "2026-11-15T00:00:00Z",
+          "comparisonWindowEnd": "2026-11-30T00:00:00Z",
+          "confounderNotes": { "seasonality": "holiday traffic" }
+        }
+      ]
+    }
+  }
+}

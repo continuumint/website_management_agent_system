@@ -1,5 +1,6 @@
 # Pinned contract artifact: engine-side GraphQL schema snapshot (contract check).
-# Pinned at engine commit df26a580 (contract v0.4); SHA256 of the snapshot body below: ea9bd0baabc4b7bd70e1eee4838e48fbc6a346fe29e928d53c81185f11513951.
+# Pinned at engine commit e71d4df (contract v0.6); SHA256 of the snapshot body below: 0b6f69b8b4675902bf204589c04cf986dc99f3dbc1b2a0b2d8a6a8ad719f6857.
+# Prior pin: engine commit df26a580 (contract v0.4); SHA256 ea9bd0baabc4b7bd70e1eee4838e48fbc6a346fe29e928d53c81185f11513951.
 # Prior pin: engine commit a2cc5361 (contract v0.3); SHA256 20fdc02e52d6976cb7089894092830dd960bd877060ba759eebb846c8691fdf5.
 # Prior pin: engine commit 11206a95 (contract v0.2); SHA256 216015030e9f5f3e3917536517dd33210c67e8a8e8180d85d7251cfda545ff64.
 # Prior pin: engine commit b325cc40 (contract v0.2); SHA256 d7e2d7045647889568a210b47175ec9d3c9e6f1c26ab02516e7d9b4b14be2c8c.
@@ -386,6 +387,229 @@ type ProviderDeploymentType {
   updatedAt: DateTime
 }
 
+type ArtifactType {
+  partitionKey: String
+  artifactUuid: String
+  siteUuid: String
+  kind: String
+  locale: String
+  generatedFromPolicyUuid: String
+  generatedFromContentVersionUuids: [String]
+  contentHash: String
+  content: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type ArtifactListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  artifactList: [ArtifactType]
+}
+
+type MetricsSnapshotType {
+  partitionKey: String
+  snapshotUuid: String
+  siteUuid: String
+  analyticsConnectionUuid: String
+  source: String
+  windowStart: DateTime
+  windowEnd: DateTime
+  timezone: String
+  data: JSONString
+  complete: Boolean
+  missingSources: [String]
+  snapshotHash: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type MetricsSnapshotListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  metricsSnapshotList: [MetricsSnapshotType]
+}
+
+type AnalyticsConnectionType {
+  partitionKey: String
+  connectionUuid: String
+  siteUuid: String
+  source: String
+  propertyRef: String
+  credentialRef: String
+  mappingNotes: JSONString
+  duplicateWindowHours: Int
+  status: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type AnalyticsConnectionListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  analyticsConnectionList: [AnalyticsConnectionType]
+}
+
+type TranslationPolicyVersionType {
+  partitionKey: String
+  policyUuid: String
+  siteUuid: String
+  version: Int
+  requiredLocales: [String]
+  optionalLocales: [String]
+  staleAfterHours: Int
+  status: String
+  supersededByUuid: String
+  requiredLocaleCount: Int
+  optionalLocaleCount: Int
+  hasRequiredLocales: Boolean
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type TranslationPolicyVersionListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  translationPolicyVersionList: [TranslationPolicyVersionType]
+}
+
+type GEOObservationType {
+  observationHash: String
+  partitionKey: String
+  observationUuid: String
+  siteUuid: String
+  queryCohort: String
+  locale: String
+  surface: String
+  status: String
+  observedAt: DateTime
+  citationRefs: [String]
+  evidenceNotes: JSONString
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type GEOObservationListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  geoObservationList: [GEOObservationType]
+}
+
+type ContentInsightType {
+  partitionKey: String
+  insightUuid: String
+  siteUuid: String
+  hypothesis: String
+  baselineWindowStart: DateTime
+  baselineWindowEnd: DateTime
+  comparisonWindowStart: DateTime
+  comparisonWindowEnd: DateTime
+  baselineContentVersionUuid: String
+  confounderNotes: JSONString
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type ContentInsightListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  contentInsightList: [ContentInsightType]
+}
+
+type EnhancementProposalType {
+  partitionKey: String
+  proposalUuid: String
+  siteUuid: String
+  insightUuid: String
+  baselineContentVersionUuid: String
+  targetContentVersionUuid: String
+  proposedText: String
+  limitations: JSONString
+  status: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type EnhancementProposalListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  enhancementProposalList: [EnhancementProposalType]
+}
+
+type GithubRepositoryType {
+  partitionKey: String
+  repositoryUuid: String
+  siteUuid: String
+  repoOwner: String
+  repoName: String
+  mappingNotes: JSONString
+  duplicateWindowHours: Int
+  status: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type GithubRepositoryListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  githubRepositoryList: [GithubRepositoryType]
+}
+
+type DomainAssignmentType {
+  partitionKey: String
+  assignmentUuid: String
+  siteUuid: String
+  domain: String
+  provider: String
+  mappingNotes: JSONString
+  duplicateWindowHours: Int
+  status: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type DomainAssignmentListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  domainAssignmentList: [DomainAssignmentType]
+}
+
 type Query {
   ping: String
   siteReadiness(siteId: ID!): SiteReadinessType
@@ -404,6 +628,15 @@ type Query {
   releaseManifestList(status: String, pageNumber: Int, limit: Int): ReleaseManifestListType
   releaseItemsByManifest(manifestUuid: ID!, pageNumber: Int, limit: Int): ReleaseItemListType
   deployRunsByManifest(manifestUuid: ID!, pageNumber: Int, limit: Int): DeployRunListType
+  translationPolicyForSite(siteUuid: String!): TranslationPolicyVersionType
+  artifactList(siteUuid: String, kind: String, pageNumber: Int, limit: Int): ArtifactListType
+  analyticsConnectionList(siteUuid: String, pageNumber: Int, limit: Int): AnalyticsConnectionListType
+  metricsSnapshotList(siteUuid: String, source: String, pageNumber: Int, limit: Int): MetricsSnapshotListType
+  geoObservationList(siteUuid: String, status: String, pageNumber: Int, limit: Int): GEOObservationListType
+  contentInsightList(siteUuid: String, pageNumber: Int, limit: Int): ContentInsightListType
+  enhancementProposalList(siteUuid: String, status: String, pageNumber: Int, limit: Int): EnhancementProposalListType
+  githubRepositoryList(siteUuid: String, pageNumber: Int, limit: Int): GithubRepositoryListType
+  domainAssignmentList(siteUuid: String, pageNumber: Int, limit: Int): DomainAssignmentListType
 }
 
 type Mutations {
@@ -426,6 +659,16 @@ type Mutations {
   renewDeployLease(deployRunUuid: ID!, fenceToken: String!): RenewDeployLease
   completeDeployRun(deployRunUuid: ID!, evidence: JSONString, fenceToken: String!, outcome: String!): CompleteDeployRun
   appendProviderDeployment(deployRunUuid: ID!, fenceToken: String!, observation: JSONString!, signature: String!): AppendProviderDeployment
+  putTranslationPolicyVersion(expectedRevision: Int, optionalLocales: [String]!, requiredLocales: [String]!, siteUuid: String!, staleAfterHours: Int): PutTranslationPolicyVersion
+  putArtifact(content: String!, generatedFromContentVersionUuids: [String]!, generatedFromPolicyUuid: String, kind: String!, locale: String, siteUuid: String!): PutArtifact
+  createAnalyticsConnection(credentialRef: String!, duplicateWindowHours: Int, mappingNotes: JSONString, propertyRef: String!, siteUuid: String!, source: String!): CreateAnalyticsConnection
+  recordMetricsSnapshot(analyticsConnectionUuid: String!, complete: Boolean!, data: JSONString!, missingSources: [String]!, siteUuid: String!, source: String!, timezone: String!, windowEnd: DateTime, windowStart: DateTime): RecordMetricsSnapshot
+  recordGeoObservation(citationRefs: [String]!, evidenceNotes: JSONString, locale: String, observedAt: DateTime, queryCohort: String!, siteUuid: String!, status: String!, surface: String): RecordGEOObservation
+  createContentInsight(baselineContentVersionUuid: String, baselineWindowEnd: DateTime, baselineWindowStart: DateTime, comparisonWindowEnd: DateTime, comparisonWindowStart: DateTime, confounderNotes: JSONString, geoObservationUuids: [String]!, hypothesis: String!, metricsSnapshotUuids: [String]!, siteUuid: String!): CreateContentInsight
+  createEnhancementProposal(baselineContentVersionUuid: String!, insightUuid: String!, limitations: JSONString, proposedText: String!, siteUuid: String!, targetContentVersionUuid: String): CreateEnhancementProposal
+  acceptEnhancementProposal(approvedBy: String, expectedRevision: Int, proposalUuid: ID!): AcceptEnhancementProposal
+  linkGithubRepository(duplicateWindowHours: Int, mappingNotes: JSONString, repoName: String!, repoOwner: String!, siteUuid: String!): LinkGithubRepository
+  assignDomain(domain: String!, duplicateWindowHours: Int, mappingNotes: JSONString, provider: String!, siteUuid: String!): AssignDomain
 }
 
 type CreateTenant {
@@ -612,6 +855,64 @@ type CompleteDeployRun {
 
 type AppendProviderDeployment {
   providerDeployment: ProviderDeploymentType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type PutTranslationPolicyVersion {
+  translationPolicyVersion: TranslationPolicyVersionType
+  error: EngineErrorType
+}
+
+type PutArtifact {
+  artifact: ArtifactType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type CreateAnalyticsConnection {
+  analyticsConnection: AnalyticsConnectionType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type RecordMetricsSnapshot {
+  metricsSnapshot: MetricsSnapshotType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type RecordGEOObservation {
+  geoObservation: GEOObservationType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type CreateContentInsight {
+  contentInsight: ContentInsightType
+  error: EngineErrorType
+}
+
+type CreateEnhancementProposal {
+  enhancementProposal: EnhancementProposalType
+  error: EngineErrorType
+}
+
+type AcceptEnhancementProposal {
+  enhancementProposal: EnhancementProposalType
+  contentDocument: ContentDocumentType
+  localeContent: LocaleContentType
+  error: EngineErrorType
+}
+
+type LinkGithubRepository {
+  githubRepository: GithubRepositoryType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type AssignDomain {
+  domainAssignment: DomainAssignmentType
   replayed: Boolean
   error: EngineErrorType
 }

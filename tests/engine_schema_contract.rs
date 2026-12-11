@@ -3,7 +3,7 @@
 //! The client must not hand-mirror the engine's GraphQL surface. This
 //! module parses the pinned schema snapshot (`tests/fixtures/
 //! engine_schema_snapshot.graphql`, byte-verified against the engine
-//! snapshot at commit `df26a580` (contract v0.4) and mechanically proves:
+//! snapshot at commit `e71d4df` (contract v0.6) and mechanically proves:
 //! - the pinned artifact's pin header and body SHA256,
 //! - the contract v0.2 readiness addition: the `siteReadiness` query,
 //!   its exact variable argument, and the `SiteReadinessType` field set.
@@ -11,6 +11,10 @@
 //! - the contract v0.3 content-governance addition: the four content
 //!   reads, the five content/decision mutations, and the pinned field
 //!   sets of the new payload classes.
+//! - the contract v0.6 improvement/operations addition: the five
+//!   performance reads, the four agent-allowed mutations, the three
+//!   mutation-surface entries the AGENT must never call, and the pinned
+//!   field sets of the new payload classes.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -18,18 +22,17 @@ use std::path::PathBuf;
 use graphql_parser::schema::{parse_schema, Definition, Document, Type, TypeDefinition};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-
-const PIN_HEADER_LINES: usize = 7;
-const ENGINE_COMMIT: &str = "df26a580";
+const PIN_HEADER_LINES: usize = 8;
+const ENGINE_COMMIT: &str = "e71d4df";
 /// SHA256 prefix of the unpinned engine snapshot body (frozen contract).
-const SNAPSHOT_SHA256_PREFIX: &str = "ea9bd0baabc4b7bd";
+const SNAPSHOT_SHA256_PREFIX: &str = "0b6f69b8b4675902";
 /// Full SHA256 of the pinned body for the byte-strict integrity check.
-const SNAPSHOT_SHA256: &str = "ea9bd0baabc4b7bd70e1eee4838e48fbc6a346fe29e928d53c81185f11513951";
+const SNAPSHOT_SHA256: &str = "0b6f69b8b4675902bf204589c04cf986dc99f3dbc1b2a0b2d8a6a8ad719f6857";
 
-/// The frozen operation surface: nineteen mutations plus the nine
-/// contract queries (contract v0.4 extends the v0.3 surface
-/// additively with the release-integrity ops).
-const FROZEN_MUTATIONS: [&str; 19] = [
+/// The frozen operation surface: twenty-five mutations plus the
+/// fourteen contract queries (contract v0.6 extends the v0.4 surface
+/// additively with the improvement/operations ops).
+const FROZEN_MUTATIONS: [&str; 25] = [
     "appendProviderDeployment",
     "beginDeployRun",
     "completeDeployRun",
@@ -49,8 +52,14 @@ const FROZEN_MUTATIONS: [&str; 19] = [
     "freezeReleaseManifest",
     "recordContentDecision",
     "renewDeployLease",
+    "recordGeoObservation",
+    "createContentInsight",
+    "createEnhancementProposal",
+    "acceptEnhancementProposal",
+    "linkGithubRepository",
+    "assignDomain",
 ];
-const FROZEN_QUERIES: [&str; 9] = [
+const FROZEN_QUERIES: [&str; 14] = [
     "deployRunsByManifest",
     "leadHandoff",
     "contentDocument",
@@ -60,6 +69,11 @@ const FROZEN_QUERIES: [&str; 9] = [
     "releaseItemsByManifest",
     "releaseManifest",
     "releaseManifestList",
+    "geoObservationList",
+    "contentInsightList",
+    "enhancementProposalList",
+    "githubRepositoryList",
+    "domainAssignmentList",
 ];
 /// Contract error codes the client must be able to surface (§0).
 const CONTRACT_ERROR_CODES: [&str; 4] = [
@@ -846,6 +860,234 @@ fn release_integrity_surface_is_pinned_to_the_sdl() {
         assert!(
             !fields.iter().any(|(name, _)| name == "replayed"),
             "pinned SDL: {payload} gained a replayed flag it never had"
+        );
+    }
+}
+
+// -- contract v0.6 improvement/operations (E-08) ----------------------------
+
+/// The contract v0.6 mutation payload classes (SDL return types).
+const IMPROVEMENT_MUTATION_RETURNS: [(&str, &str); 4] = [
+    ("recordGeoObservation", "RecordGEOObservation"),
+    ("createContentInsight", "CreateContentInsight"),
+    ("createEnhancementProposal", "CreateEnhancementProposal"),
+    ("acceptEnhancementProposal", "AcceptEnhancementProposal"),
+];
+/// The contract v0.6 reads and their pinned return classes.
+const IMPROVEMENT_QUERY_RETURNS: [(&str, &str); 5] = [
+    ("geoObservationList", "GEOObservationListType"),
+    ("contentInsightList", "ContentInsightListType"),
+    ("enhancementProposalList", "EnhancementProposalListType"),
+    ("githubRepositoryList", "GithubRepositoryListType"),
+    ("domainAssignmentList", "DomainAssignmentListType"),
+];
+/// The pinned field sets of the v0.6 classes, in SDL order.
+const GEO_OBSERVATION_FIELDS: [&str; 16] = [
+    "observationHash",
+    "partitionKey",
+    "observationUuid",
+    "siteUuid",
+    "queryCohort",
+    "locale",
+    "surface",
+    "status",
+    "observedAt",
+    "citationRefs",
+    "evidenceNotes",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+const CONTENT_INSIGHT_FIELDS: [&str; 15] = [
+    "partitionKey",
+    "insightUuid",
+    "siteUuid",
+    "hypothesis",
+    "baselineWindowStart",
+    "baselineWindowEnd",
+    "comparisonWindowStart",
+    "comparisonWindowEnd",
+    "baselineContentVersionUuid",
+    "confounderNotes",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+const ENHANCEMENT_PROPOSAL_FIELDS: [&str; 14] = [
+    "partitionKey",
+    "proposalUuid",
+    "siteUuid",
+    "insightUuid",
+    "baselineContentVersionUuid",
+    "targetContentVersionUuid",
+    "proposedText",
+    "limitations",
+    "status",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+
+#[test]
+fn improvement_surface_is_pinned_to_the_sdl() {
+    let sdl = parse_pinned();
+
+    // Every improvement mutation exists with exact casing and returns
+    // its pinned payload class.
+    for (operation, returns) in IMPROVEMENT_MUTATION_RETURNS {
+        assert!(
+            sdl.field_args(MUTATION_ROOT, operation).is_some(),
+            "pinned SDL: improvement mutation {operation} missing"
+        );
+        let observed = sdl
+            .field_return(MUTATION_ROOT, operation)
+            .unwrap_or_else(|| panic!("pinned SDL: {operation} return type"));
+        assert_eq!(observed, returns, "pinned SDL: {operation} return class drifted");
+    }
+    // Every performance read exists with exact casing and its pinned
+    // return class.
+    for (operation, returns) in IMPROVEMENT_QUERY_RETURNS {
+        assert!(
+            sdl.field_args(QUERY_ROOT, operation).is_some(),
+            "pinned SDL: performance query {operation} missing"
+        );
+        let observed = sdl
+            .field_return(QUERY_ROOT, operation)
+            .unwrap_or_else(|| panic!("pinned SDL: {operation} return type"));
+        assert_eq!(observed, returns, "pinned SDL: {operation} return class drifted");
+    }
+    // The pinned payload-class field sets, in SDL order, are intact.
+    for (type_name, fields) in [
+        ("GEOObservationType", &GEO_OBSERVATION_FIELDS[..]),
+        ("ContentInsightType", &CONTENT_INSIGHT_FIELDS[..]),
+        ("EnhancementProposalType", &ENHANCEMENT_PROPOSAL_FIELDS[..]),
+    ] {
+        let field_names: Vec<String> = sdl
+            .objects
+            .get(type_name)
+            .unwrap_or_else(|| panic!("pinned SDL: {type_name} missing"))
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+        let pinned: Vec<String> = fields.iter().map(|name| name.to_string()).collect();
+        assert_eq!(
+            field_names, pinned,
+            "pinned SDL: {type_name} field set drifted from the contract v0.6 pin"
+        );
+    }
+
+    // Argument pinning: the non-null evidence and status arguments
+    // keep their names and SDL types exactly.
+    let record_args = sdl
+        .field_args(MUTATION_ROOT, "recordGeoObservation")
+        .expect("pinned SDL: recordGeoObservation args");
+    for (name, type_text) in [
+        ("siteUuid", "String!"),
+        ("queryCohort", "String!"),
+        ("status", "String!"),
+        ("citationRefs", "[String]!"),
+    ] {
+        assert!(
+            record_args.iter().any(|(arg_name, arg_type)| arg_name == name && arg_type == type_text),
+            "pinned SDL: recordGeoObservation argument {name}:{type_text} drifted"
+        );
+    }
+    let insight_args = sdl
+        .field_args(MUTATION_ROOT, "createContentInsight")
+        .expect("pinned SDL: createContentInsight args");
+    for (name, type_text) in [
+        ("siteUuid", "String!"),
+        ("hypothesis", "String!"),
+        ("geoObservationUuids", "[String]!"),
+        ("metricsSnapshotUuids", "[String]!"),
+    ] {
+        assert!(
+            insight_args.iter().any(|(arg_name, arg_type)| arg_name == name && arg_type == type_text),
+            "pinned SDL: createContentInsight argument {name}:{type_text} drifted"
+        );
+    }
+
+    // Replay semantics pinned in the SDL: only the observation (and
+    // provisioning, which the agent never calls) exposes `replayed`;
+    // the insight and proposal payloads do not.
+    let record_payload = sdl
+        .objects
+        .get("RecordGEOObservation")
+        .unwrap_or_else(|| panic!("pinned SDL: RecordGEOObservation missing"));
+    assert!(
+        record_payload.iter().any(|(name, _)| name == "replayed"),
+        "pinned SDL: RecordGEOObservation lost its replayed flag"
+    );
+    for payload in ["CreateContentInsight", "CreateEnhancementProposal"] {
+        let fields = sdl
+            .objects
+            .get(payload)
+            .unwrap_or_else(|| panic!("pinned SDL: {payload} missing"));
+        assert!(
+            !fields.iter().any(|(name, _)| name == "replayed"),
+            "pinned SDL: {payload} gained a replayed flag it never had"
+        );
+    }
+
+    // The acceptance trap: `approvedBy` exists on the argument surface
+    // as a rejection catch only, and acceptance carries NO replayed
+    // flag; it is a human decision, never an idempotent agent write.
+    let accept_args = sdl
+        .field_args(MUTATION_ROOT, "acceptEnhancementProposal")
+        .expect("pinned SDL: acceptEnhancementProposal args");
+    assert!(
+        accept_args
+            .iter()
+            .any(|(name, _)| name == "approvedBy"),
+        "pinned SDL: acceptEnhancementProposal lost the approved_by rejection trap"
+    );
+    let accept_payload = sdl
+        .objects
+        .get("AcceptEnhancementProposal")
+        .expect("pinned SDL: AcceptEnhancementProposal missing");
+    for expected in ["enhancementProposal", "contentDocument", "localeContent"] {
+        assert!(
+            accept_payload.iter().any(|(name, _)| name == expected),
+            "pinned SDL: AcceptEnhancementProposal lost its {expected} field"
+        );
+    }
+}
+
+/// The agent surface: documents resolve for the agent-allowed
+/// operations, and never for the human-only acceptance or the
+/// person-only provisioning writes (no graph client method exists for
+/// them either; see `website_engine.rs`).
+#[test]
+fn agent_documents_only_cover_the_allowed_operations() {
+    for (operation, field) in [
+        ("recordGeoObservation", "RecordGEOObservation"),
+        ("createContentInsight", "CreateContentInsight"),
+        ("createEnhancementProposal", "CreateEnhancementProposal"),
+        ("geoObservationList", "GEOObservationList"),
+        ("contentInsightList", "ContentInsightList"),
+        ("enhancementProposalList", "EnhancementProposalList"),
+        ("githubRepositoryList", "GithubRepositoryList"),
+        ("domainAssignmentList", "DomainAssignmentList"),
+    ] {
+        assert!(
+            wms::gateway::website_engine::graphql_document(operation, field).is_ok(),
+            "agent client must resolve the document for {operation}"
+        );
+    }
+    for (operation, field) in [
+        ("acceptEnhancementProposal", "AcceptEnhancementProposal"),
+        ("linkGithubRepository", "LinkGithubRepository"),
+        ("assignDomain", "AssignDomain"),
+    ] {
+        assert!(
+            wms::gateway::website_engine::graphql_document(operation, field).is_err(),
+            "agent client must NOT resolve a document for {operation}"
         );
     }
 }

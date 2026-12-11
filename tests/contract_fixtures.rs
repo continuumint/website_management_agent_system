@@ -14,10 +14,13 @@ use wms::gateway::marketing_engine::{LocalLeadIntakePayload, ReceiptLookupPayloa
 use wms::gateway::website_engine::{
     ActivateAssistantConfigPayload, AppendProviderDeploymentPayload, AssistantSession,
     BeginDeployRunPayload, CompleteDeployRunPayload,
-    ContentDocument, ContentDocumentList, ContentVersionList, CreateContentVersionPayload, DecisionRequestList,
+    ContentDocument, ContentDocumentList, ContentInsightList, ContentVersionList,
+    CreateContentInsightPayload, CreateContentVersionPayload, CreateEnhancementProposalPayload,
+    DecisionRequestList, DomainAssignmentList, EnhancementProposalList,
 
     CreateAssistantSessionPayload, CreateSitePayload, CreateTenantPayload, DeployRunList,
-    FreezeReleaseManifestPayload, ImportShadowContentPayload, LeadHandoff, LeadHandoffQueryPayload,
+    FreezeReleaseManifestPayload, GeoObservationList, GithubRepositoryList, ImportShadowContentPayload,
+    LeadHandoff, LeadHandoffQueryPayload, RecordGeoObservationPayload,
     PrepareLeadHandoffPayload, PutAssistantConfigVersionPayload, PutContentDraftPayload,
     ReleaseItemList, ReleaseManifest, ReleaseManifestList, RenewDeployLeasePayload,
     RequestContentReviewPayload, Site, Tenant,
@@ -199,6 +202,92 @@ fn every_fixture_matches_the_frozen_contract() {
                 let parsed: AppendProviderDeploymentPayload = parse_payload(&payload, &name);
                 assert!(parsed.provider_deployment.is_some(), "{name}");
                 assert_eq!(parsed.replayed, Some(false), "{name}");
+            }
+            "recordGeoObservation" => {
+                let parsed: RecordGeoObservationPayload = parse_payload(&payload, &name);
+                let observation = parsed.geo_observation.expect("checked");
+                assert!(observation.observation_uuid.is_some(), "{name}");
+                assert!(parsed.replayed.is_some(), "{name}");
+                // The reported status and evidence notes are stored
+                // exactly; unavailability is never transformed.
+                assert_eq!(
+                    observation.status.as_deref(),
+                    fixture
+                        .pointer("/request/status")
+                        .and_then(serde_json::Value::as_str),
+                    "{name}"
+                );
+                assert_eq!(
+                    observation.evidence_notes.as_ref(),
+                    fixture.pointer("/request/evidenceNotes"),
+                    "{name}"
+                );
+            }
+            "createContentInsight" => {
+                let parsed: CreateContentInsightPayload = parse_payload(&payload, &name);
+                let insight = parsed.content_insight.expect("checked");
+                // Windows and confounder notes are stored verbatim; no
+                // causal-improvement field exists on the payload.
+                assert_eq!(
+                    insight.baseline_window_start.as_deref(),
+                    fixture
+                        .pointer("/request/baselineWindowStart")
+                        .and_then(serde_json::Value::as_str),
+                    "{name}"
+                );
+                assert_eq!(
+                    insight.comparison_window_end.as_deref(),
+                    fixture
+                        .pointer("/request/comparisonWindowEnd")
+                        .and_then(serde_json::Value::as_str),
+                    "{name}"
+                );
+                assert_eq!(
+                    insight.confounder_notes.as_ref(),
+                    fixture.pointer("/request/confounderNotes"),
+                    "{name}"
+                );
+                let value = serde_json::to_value(&insight).expect("serialization");
+                for key in ["causal", "improvement", "lift", "delta"] {
+                    assert!(value.get(key).is_none(), "{name}: leaked {key}");
+                }
+            }
+            "createEnhancementProposal" => {
+                let parsed: CreateEnhancementProposalPayload = parse_payload(&payload, &name);
+                let proposal = parsed.enhancement_proposal.expect("checked");
+                assert_eq!(proposal.status.as_deref(), Some("proposed"), "{name}");
+                assert_eq!(
+                    proposal.baseline_content_version_uuid.as_deref(),
+                    fixture
+                        .pointer("/request/baselineContentVersionUuid")
+                        .and_then(serde_json::Value::as_str),
+                    "{name}"
+                );
+                assert_eq!(
+                    proposal.limitations.as_ref(),
+                    fixture.pointer("/request/limitations"),
+                    "{name}"
+                );
+            }
+            "geoObservationList" => {
+                let parsed: GeoObservationList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "contentInsightList" => {
+                let parsed: ContentInsightList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "enhancementProposalList" => {
+                let parsed: EnhancementProposalList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "githubRepositoryList" => {
+                let parsed: GithubRepositoryList = parse_payload(&payload, &name);
+                drop(parsed);
+            }
+            "domainAssignmentList" => {
+                let parsed: DomainAssignmentList = parse_payload(&payload, &name);
+                drop(parsed);
             }
             "releaseManifest" => {
                 let parsed: Option<ReleaseManifest> = parse_payload(&payload, &name);

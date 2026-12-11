@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "operation": "enhancementProposalList",
+  "request": { "siteUuid": "site-offline-0001", "status": "proposed" },
+  "data": {
+    "enhancementProposalList": {
+      "pageSize": 10,
+      "pageNumber": 1,
+      "total": 1,
+      "enhancementProposalList": [
+        {
+          "proposalUuid": "prp-0001",
+          "insightUuid": "ins-0001",
+          "status": "proposed"
+        }
+      ]
+    }
+  }
+}

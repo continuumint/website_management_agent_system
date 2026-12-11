@@ -8,4 +8,5 @@ pub mod content;
 pub mod exit_codes;
 pub mod gateway;
 pub mod marketing;
+pub mod performance;
 pub mod simulated;

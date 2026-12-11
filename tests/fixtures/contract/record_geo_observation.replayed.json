@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "operation": "recordGeoObservation",
+  "request": {
+    "siteUuid": "site-offline-0001",
+    "queryCohort": "geo:provider:en-US",
+    "status": "unavailable",
+    "citationRefs": ["citation:docs.example.com/a"],
+    "observedAt": "2026-12-01T00:00:00Z",
+    "evidenceNotes": { "unavailability": "provider returned no answer", "keptVerbatim": true }
+  },
+  "data": {
+    "recordGeoObservation": {
+      "geoObservation": {
+        "observationUuid": "geo-0001",
+        "status": "unavailable",
+        "evidenceNotes": { "unavailability": "provider returned no answer", "keptVerbatim": true }
+      },
+      "replayed": true
+    }
+  }
+}
