@@ -1,9 +1,25 @@
-//! `wms` CLI: assistant and leads groups, preview/apply semantics,
-//! `--json` for leads, and the frozen exit-code contract.
+//! `wms` CLI: assistant, leads, content and release groups with
+//! preview/apply semantics, `--json` output, and the frozen exit-code
+//! contract.
 //!
-//! Commands (kickoff §3): `wms assistant answer|config` and
-//! `wms leads review|submit|reconcile|get`. Contact values are never
-//! rendered; `leads review` shows field names plus purpose only.
+//! Commands (kickoff §3; skills `.agents/skills/**`): `wms assistant
+//! answer|config`, `wms leads review|submit|reconcile|get`,
+//! `wms content import|propose|version|request-review|amend`, and
+//! `wms release build-preflight|freeze|begin|renew|complete|observe|reconcile`.
+//! Contact values are never rendered; `leads review` shows field names
+//! plus purpose only.
+//!
+//! Preview/apply: every write command defaults to preview (renders
+//! the exact requests it WOULD make and validates input locally with
+//! NO engine call or persisted state change); `--apply` executes.
+//! Fence tokens: `release begin` persists the plaintext token to the
+//! local state file `<state-dir>/fence-tokens.json` (default
+//! state dir `.wms-state`, `--state-dir` to override; mode 0600 on
+//! unix). The token is read back for renew/complete/observe or passed
+//! explicitly via `--fence-token`; it is never rendered in output,
+//! payloads, or logs. Exit codes flow through `exit_codes.rs`
+//! (success 0, contract/policy failure 1, unknown-outcome complete or
+//! a parked run 4).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,7 +28,7 @@ use clap::Parser;
 
 use crate::config::{VerifiedPolicy, load_policy_bytes};
 use crate::exit_codes::{EXIT_FAILURE, EXIT_PENDING_RECONCILIATION, EXIT_SUCCESS, WmsError};
-use crate::simulated::{SimFaults, SimulatedEngines};
+use crate::simulated::{SimFaults, SimulatedEngines, SIM_TENANT_SECRET};
 
 use crate::assistant::{
     AssistantOrchestrator, knowledge_answer,
@@ -20,6 +36,9 @@ use crate::assistant::{
     lead_review::{self, LeadReviewResult},
     lead_submit::{FinalOutcome, LeadSubmitOutcome},
 };
+use crate::content::ContentRuntime;
+use crate::gateway::Transport;
+use crate::release::{phase_of, DeployRunPhase, ReleaseRuntime};
 
 /// The shipped, hash-verified policy (config/policy_v1.json).
 pub const DEFAULT_POLICY_BYTES: &[u8] = include_bytes!(concat!(
@@ -61,6 +80,250 @@ pub enum Command {
     Leads {
         #[command(subcommand)]
         cmd: LeadsCmd,
+    },
+    /// Agent content surface (E-05): shadow import, draft proposal,
+    /// immutable version snapshot, review request. The human decision
+    /// is made in the workbench and is NOT on this surface.
+    Content {
+        #[command(subcommand)]
+        cmd: ContentCmd,
+    },
+    /// Agent release surface (E-06): manifest freeze and fenced
+    /// deploys. The human approve decision stays on the decision
+    /// surface.
+    Release {
+        #[command(subcommand)]
+        cmd: ReleaseCmd,
+    },
+}
+
+/// Every content write defaults to preview (renders the exact
+/// requests it WOULD make, validates input locally, no engine call);
+/// `--apply` executes.
+#[derive(Debug, Parser)]
+pub enum ContentCmd {
+    /// Land one pinned-commit shadow content batch (repeatable).
+    Import {
+        #[arg(long)]
+        site: String,
+        /// Repeating the same `--pinned-commit --source-hash` replays
+        /// the stored batch with `replayed = true`.
+        #[arg(long)]
+        pinned_commit: String,
+        #[arg(long)]
+        source_hash: String,
+        #[arg(long)]
+        source_ref: Option<String>,
+        #[arg(long, default_value = "git")]
+        source_type: String,
+        /// JSON file holding the document array (each entry needs a
+        /// slug).
+        #[arg(long)]
+        documents: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Propose or revise one document draft.
+    Propose {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        collection: String,
+        #[arg(long)]
+        slug: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long = "document-uuid")]
+        document_uuid: Option<String>,
+        /// Revising an existing draft is revision-checked; a stale
+        /// value is STALE_SUBJECT.
+        #[arg(long)]
+        expected_revision: Option<i64>,
+        #[arg(long, default_value = "en")]
+        locale: String,
+        #[arg(long = "document-type", default_value = "page")]
+        document_type: String,
+        /// Draft content JSON: inline JSON, or `@file.json`.
+        #[arg(long)]
+        content: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Snapshot one document's locale draft as an immutable content
+    /// version (hash-keyed: a retry replays instead of duplicating).
+    Version {
+        #[arg(long)]
+        document: String,
+        #[arg(long, default_value = "en")]
+        locale: String,
+        #[arg(long, default_value = "manual")]
+        source_type: String,
+        #[arg(long, default_value = "agent")]
+        source_ref: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask a human to review one content version. Any principal may
+    /// request; only a person in the workbench may decide.
+    RequestReview {
+        #[arg(long)]
+        subject: String,
+        #[arg(long = "subject-type", default_value = "content_version")]
+        subject_type: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One amend flow: propose the draft, snapshot the version, and
+    /// request human review of that exact version hash.
+    Amend {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        collection: String,
+        #[arg(long)]
+        slug: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long = "document-uuid")]
+        document_uuid: Option<String>,
+        #[arg(long)]
+        expected_revision: Option<i64>,
+        #[arg(long, default_value = "en")]
+        locale: String,
+        #[arg(long = "document-type", default_value = "page")]
+        document_type: String,
+        /// Draft content JSON: inline JSON, or `@file.json`.
+        #[arg(long)]
+        content: String,
+        #[arg(long)]
+        version_source_type: Option<String>,
+        #[arg(long)]
+        version_source_ref: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Every release write defaults to preview; `--apply` executes. The
+/// plaintext fence token persists to `<state-dir>/fence-tokens.json`
+/// and is never rendered.
+#[derive(Debug, Parser)]
+pub enum ReleaseCmd {
+    /// Validate release item bindings locally and show the manifest
+    /// hash an identical freeze would produce (no engine call).
+    BuildPreflight {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        title: String,
+        /// One release item per flag:
+        /// `<version-uuid>:<64-hex-content-hash>:<version-number>`.
+        #[arg(long = "item")]
+        items: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Freeze the release manifest: a PROPOSAL awaiting a human
+    /// approve decision on the exact manifest hash.
+    Freeze {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long = "item")]
+        items: Vec<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Claim the fenced deploy run on the approved manifest hash. The
+    /// plaintext fence token ships once and persists to the state file.
+    Begin {
+        #[arg(long)]
+        manifest: String,
+        #[arg(long = "manifest-hash")]
+        manifest_hash: String,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Renew the deploy lease on the claimed run.
+    Renew {
+        #[arg(long)]
+        run: String,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        /// Explicit token override; otherwise read from the state file.
+        #[arg(long = "fence-token")]
+        fence: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Complete the deploy run. Outcome `unknown` parks the run in
+    /// `pending_reconciliation` (exit 4); reconciliation is separate
+    /// work via `release reconcile`, never a blind retry.
+    Complete {
+        #[arg(long)]
+        run: String,
+        /// One of `completed|failed|unknown`.
+        #[arg(long)]
+        outcome: String,
+        /// Optional evidence JSON: inline JSON, or `@file.json`.
+        #[arg(long)]
+        evidence: Option<String>,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        #[arg(long = "fence-token")]
+        fence: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Append one HMAC-signed provider observation to the claimed run.
+    Observe {
+        #[arg(long)]
+        run: String,
+        /// Observation JSON: inline JSON, or `@file.json`.
+        #[arg(long)]
+        observation: String,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        #[arg(long = "fence-token")]
+        fence: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read the reconcile state: re-read the runs for the manifest and
+    /// phase each one. A parked run is shown AS PARKED (exit 4);
+    /// nothing is retried here.
+    Reconcile {
+        #[arg(long)]
+        manifest: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -183,13 +446,35 @@ fn parse_fields_map(tokens: &[String]) -> Result<BTreeMap<String, String>, WmsEr
     Ok(fields)
 }
 
-/// The resolved runtime: verified policy plus the wired orchestrator.
+/// The resolved runtime: verified policy plus the wired orchestrator
+/// and the content/release runtimes.
 pub struct Runtime {
     pub policy: VerifiedPolicy,
     pub orchestrator: AssistantOrchestrator,
+    /// The content runtime over the same transport.
+    pub content: ContentRuntime,
+    /// The release runtime over the same transport (offline tenant
+    /// HMAC secret; live transport refuses before this is used).
+    pub release: ReleaseRuntime,
     /// The offline engines when `--transport offline` (demo/test
     /// introspection); `None` for other transports.
     pub offline: Option<Arc<SimulatedEngines>>,
+}
+
+/// One runtime over caller-held offline engines (multi-step CLI test
+/// harness entry; the engines are per-process, never networked).
+fn runtime_from_engines(policy: VerifiedPolicy, engines: Arc<SimulatedEngines>) -> Runtime {
+    let orchestrator = AssistantOrchestrator::new(engines.clone() as Arc<dyn Transport>, policy.clone())
+        .with_offline_marketing_contract();
+    let content = ContentRuntime::new(orchestrator.website.clone());
+    let release = ReleaseRuntime::new(orchestrator.website.clone(), SIM_TENANT_SECRET.to_vec());
+    Runtime {
+        policy,
+        orchestrator,
+        content,
+        release,
+        offline: Some(engines),
+    }
 }
 
 fn build_runtime(cli: &Cli) -> Result<Runtime, WmsError> {
@@ -213,13 +498,7 @@ fn build_runtime(cli: &Cli) -> Result<Runtime, WmsError> {
                     expire_leases: names.contains(&"expire_leases"),
                 });
             }
-            let orchestrator = AssistantOrchestrator::new(engines.clone(), policy.clone())
-                .with_offline_marketing_contract();
-            Ok(Runtime {
-                policy,
-                orchestrator,
-                offline: Some(engines),
-            })
+            Ok(runtime_from_engines(policy, engines))
         }
         "live" => Err(WmsError::MarketingIntakeNotCertified(
             "live transport requires a reachable gateway and owner-certified contracts; \
@@ -251,6 +530,8 @@ pub fn run_parsed(cli: Result<Cli, WmsError>) -> Result<CommandResult, WmsError>
     match &cli.command {
         Command::Assistant { cmd } => run_assistant(&runtime, cmd),
         Command::Leads { cmd } => run_leads(&runtime, cmd),
+        Command::Content { cmd } => run_content(&runtime, cmd),
+        Command::Release { cmd } => run_release(&runtime, cmd),
     }
 }
 
@@ -262,6 +543,36 @@ pub fn run_args(args: &[&str]) -> Result<CommandResult, WmsError> {
     let cli =
         Cli::try_parse_from(argv).map_err(|error| WmsError::InvalidInput(error.to_string()))?;
     run_parsed(Ok(cli))
+}
+
+/// Run one argv slice against a SHARED offline engine set (test
+/// harness entry so multi-step CLI flows share per-process state).
+pub fn run_args_with(
+    engines: &Arc<SimulatedEngines>,
+    args: &[&str],
+) -> Result<CommandResult, WmsError> {
+    let argv = std::iter::once("wms".to_string())
+        .chain(args.iter().map(|arg| arg.to_string()))
+        .collect::<Vec<_>>();
+    let cli =
+        Cli::try_parse_from(argv).map_err(|error| WmsError::InvalidInput(error.to_string()))?;
+    let policy = load_policy(&cli)?;
+    run_parsed_without_runtime(Ok(cli), policy, engines.clone())
+}
+
+fn run_parsed_without_runtime(
+    cli: Result<Cli, WmsError>,
+    policy: VerifiedPolicy,
+    engines: Arc<SimulatedEngines>,
+) -> Result<CommandResult, WmsError> {
+    let cli = cli?;
+    let runtime = runtime_from_engines(policy, engines);
+    match &cli.command {
+        Command::Assistant { cmd } => run_assistant(&runtime, cmd),
+        Command::Leads { cmd } => run_leads(&runtime, cmd),
+        Command::Content { cmd } => run_content(&runtime, cmd),
+        Command::Release { cmd } => run_release(&runtime, cmd),
+    }
 }
 
 fn tokio_blocking() -> tokio::runtime::Runtime {
@@ -774,4 +1085,855 @@ fn render_reconcile_outcome(
         status_line.to_string(),
     ];
     Ok(CommandResult::with_exit(lines, payload, exit))
+}
+
+// -- content and release group ------------------------------------------------
+
+pub const DEFAULT_STATE_DIR: &str = ".wms-state";
+
+const FENCE_STATE_FILE: &str = "fence-tokens.json";
+
+fn fence_state_path(state_dir: &str) -> std::path::PathBuf {
+    std::path::Path::new(state_dir).join(FENCE_STATE_FILE)
+}
+
+/// Persist one plaintext fence token to the local state file. The
+/// token is never rendered, logged, or returned (mode 0600 on unix).
+fn save_fence_token(
+    state_dir: &str,
+    deploy_run_uuid: &str,
+    fence_token: &str,
+) -> Result<String, WmsError> {
+    let path = fence_state_path(state_dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            WmsError::InvalidInput(format!("state dir {state_dir:?} not creatable: {error}"))
+        })?;
+    }
+    let mut tokens: BTreeMap<String, String> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    tokens.insert(deploy_run_uuid.to_string(), fence_token.to_string());
+    let bytes = serde_json::to_vec_pretty(&tokens).expect("fence state serializes");
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|error| {
+                WmsError::InvalidInput(format!("fence state {path:?} unwritable: {error}"))
+            })?;
+        file.write_all(&bytes).map_err(|error| {
+            WmsError::InvalidInput(format!("fence state {path:?} unwritable: {error}"))
+        })?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&path, &bytes)
+        .map_err(|error| WmsError::InvalidInput(format!("fence state {path:?} unwritable: {error}")))?;
+    Ok(path.display().to_string())
+}
+
+/// Read one plaintext fence token from the local state file (never
+/// rendered).
+fn load_fence_token(state_dir: &str, deploy_run_uuid: &str) -> Option<String> {
+    let text = std::fs::read_to_string(fence_state_path(state_dir)).ok()?;
+    let tokens: BTreeMap<String, String> = serde_json::from_str(&text).ok()?;
+    tokens.get(deploy_run_uuid).cloned()
+}
+
+/// The presented token: the explicit `--fence-token` or the state
+/// file. Missing both is bad input (exit 1).
+fn resolve_fence(
+    state_dir: &str,
+    deploy_run_uuid: &str,
+    explicit: &Option<String>,
+) -> Result<String, WmsError> {
+    if let Some(token) = explicit {
+        return Ok(token.clone());
+    }
+    load_fence_token(state_dir, deploy_run_uuid).ok_or_else(|| {
+        WmsError::InvalidInput(format!(
+            "no fence token for deploy run {deploy_run_uuid}; pass --fence-token or reclaim with `wms release begin` (state dir {state_dir:?})"
+        ))
+    })
+}
+
+/// `--content`/`--observation`/`--evidence` value: `@file.json` reads
+/// the file, otherwise the value is inline JSON.
+fn parse_json_arg(value: &str, what: &str) -> Result<serde_json::Value, WmsError> {
+    let text = match value.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path).map_err(|error| {
+            WmsError::InvalidInput(format!("{what} file {path:?} unreadable: {error}"))
+        })?,
+        None => value.to_string(),
+    };
+    serde_json::from_str(&text)
+        .map_err(|error| WmsError::InvalidInput(format!("{what} is not valid JSON: {error}")))
+}
+
+/// The import document array from a JSON file; every entry must carry
+/// a slug (engine contract), checked before any engine call.
+fn parse_documents_arg(path: &str) -> Result<Vec<serde_json::Value>, WmsError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| WmsError::InvalidInput(format!("documents file {path:?} unreadable: {error}")))?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|error| WmsError::InvalidInput(format!("documents file is not valid JSON: {error}")))?;
+    let items = match value {
+        serde_json::Value::Array(items) => items,
+        other => vec![other],
+    };
+    for item in &items {
+        if item.get("slug").and_then(serde_json::Value::as_str).is_none() {
+            return Err(WmsError::InvalidInput(
+                "every imported document entry must carry a slug".to_string(),
+            ));
+        }
+    }
+    Ok(items)
+}
+
+/// `<version-uuid>:<64-hex-content-hash>:<version-number>` per item.
+fn parse_release_items(
+    tokens: &[String],
+) -> Result<Vec<crate::gateway::website_engine::ReleaseItemBinding>, WmsError> {
+    tokens
+        .iter()
+        .map(|token| {
+            let parts: Vec<&str> = token.split(':').collect();
+            if parts.len() != 3 {
+                return Err(WmsError::InvalidInput(format!(
+                    "release item {token:?} must be <version-uuid>:<content-hash>:<version-number>"
+                )));
+            }
+            Ok(crate::gateway::website_engine::ReleaseItemBinding {
+                item_type: "content_version".to_string(),
+                subject_uuid: parts[0].to_string(),
+                subject_hash: parts[1].to_string(),
+                exact_version: parts[2].to_string(),
+            })
+        })
+        .collect()
+}
+
+fn preview_header() -> String {
+    "preview (no writes performed): pass --apply to run".to_string()
+}
+
+use crate::gateway::website_engine::{
+    ContentDocument, ContentVersion, DecisionRequest, DeployRun, ImportBatch, ReleaseManifest,
+};
+
+fn render_content_import(batch: &ImportBatch, replayed: bool, json: bool) -> CommandResult {
+    let payload = serde_json::json!({
+        "batchUuid": batch.batch_uuid,
+        "dedupeKey": batch.dedupe_key,
+        "documentCount": batch.document_count,
+        "replayed": replayed,
+    });
+    if json {
+        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    }
+    let lines = vec![
+        format!(
+            "batch={:?} documents={} replayed={}",
+            batch.batch_uuid.clone().unwrap_or_default(),
+            batch.document_count.clone().unwrap_or_default(),
+            replayed
+        ),
+        format!("dedupe_key={:?}", batch.dedupe_key.clone().unwrap_or_default()),
+    ];
+    CommandResult::ok(lines, payload)
+}
+
+fn render_content_document(document: &ContentDocument, json: bool) -> CommandResult {
+    let payload = serde_json::json!({
+        "documentUuid": document.document_uuid,
+        "revision": document.revision,
+        "slug": document.slug,
+        "title": document.title,
+    });
+    if json {
+        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    }
+    let lines = vec![format!(
+        "document={:?} revision={} slug={:?}",
+        document.document_uuid.clone().unwrap_or_default(),
+        document.revision.clone().unwrap_or_default(),
+        document.slug.clone().unwrap_or_default()
+    )];
+    CommandResult::ok(lines, payload)
+}
+
+fn render_content_version(
+    version: &ContentVersion,
+    replayed: bool,
+    json: bool,
+) -> CommandResult {
+    let payload = serde_json::json!({
+        "versionUuid": version.version_uuid,
+        "contentHash": version.content_hash,
+        "versionNo": version.version_no,
+        "replayed": replayed,
+    });
+    if json {
+        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    }
+    let lines = vec![
+        format!(
+            "version={:?} version_no={} replayed={}",
+            version.version_uuid.clone().unwrap_or_default(),
+            version.version_no.clone().unwrap_or_default(),
+            replayed
+        ),
+        format!(
+            "content_hash={:?}",
+            version.content_hash.as_deref().unwrap_or("-")
+        ),
+    ];
+    CommandResult::ok(lines, payload)
+}
+
+fn render_content_review(
+    request: &DecisionRequest,
+    replayed: bool,
+    json: bool,
+) -> CommandResult {
+    let payload = serde_json::json!({
+        "requestUuid": request.request_uuid,
+        "status": request.status,
+        "subjectUuid": request.subject_uuid,
+        "requestReplayed": replayed,
+    });
+    if json {
+        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    }
+    let lines = vec![
+        format!(
+            "request={:?} status={:?} replayed={}",
+            request.request_uuid.clone().unwrap_or_default(),
+            request.status.clone().unwrap_or_default(),
+            replayed
+        ),
+        "the decision is made by a person in the workbench, not by this surface".to_string(),
+    ];
+    CommandResult::ok(lines, payload)
+}
+
+fn run_content(runtime: &Runtime, cmd: &ContentCmd) -> Result<CommandResult, WmsError> {
+    match cmd {
+        ContentCmd::Import {
+            site,
+            pinned_commit,
+            source_hash,
+            source_ref,
+            source_type,
+            documents,
+            apply,
+            json,
+        } => {
+            let docs = parse_documents_arg(documents)?;
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        format!("operation: importShadowContent site={site} pinned_commit={pinned_commit}"),
+                        format!(
+                            "source: type={source_type} ref={:?} hash={source_hash}",
+                            source_ref.as_deref().unwrap_or("-")
+                        ),
+                        format!("documents: {} entries from {documents:?}", docs.len()),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "importShadowContent", "documentCount": docs.len() }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let (batch, replayed) = tokio.block_on(async {
+                runtime
+                    .content
+                    .import_shadow_content(crate::gateway::website_engine::ImportShadowContentArgs {
+                        site_uuid: site.clone(),
+                        documents: docs,
+                        pinned_commit: pinned_commit.clone(),
+                        source_hash: source_hash.clone(),
+                        source_type: Some(source_type.clone()),
+                        source_ref: source_ref.clone(),
+                    })
+                    .await
+            })?;
+            batch
+                .as_ref()
+                .map(|batch| render_content_import(batch, replayed, *json))
+                .ok_or_else(|| {
+                    WmsError::Transport("importShadowContent returned no batch".to_string())
+                })
+        }
+        ContentCmd::Propose {
+            site,
+            collection,
+            slug,
+            title,
+            document_uuid,
+            expected_revision,
+            locale,
+            document_type,
+            content,
+            apply,
+            json,
+        } => {
+            let content_value = parse_json_arg(content, "content")?;
+            let draft_args = crate::gateway::website_engine::PutContentDraftArgs {
+                collection_uuid: Some(collection.clone()),
+                content: content_value,
+                document_type: Some(document_type.clone()),
+                document_uuid: document_uuid.clone(),
+                expected_revision: *expected_revision,
+                locale: Some(locale.clone()),
+                site_uuid: Some(site.clone()),
+                slug: Some(slug.clone()),
+                title: Some(title.clone()),
+            };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: putContentDraft (site, collection, slug, title, locale)"
+                            .to_string(),
+                        format!(
+                            "draft: site={site} collection={collection} slug={slug} locale={locale} type={document_type}"
+                        ),
+                        match (document_uuid.as_deref(), expected_revision) {
+                            (Some(uuid), Some(rev)) => format!(
+                                "revise: document={uuid} expected_revision={rev} (a stale value is STALE_SUBJECT)"
+                            ),
+                            (Some(uuid), None) => format!("revise: document={uuid}"),
+                            (None, _) => "create: one new document in the collection".to_string(),
+                        },
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "putContentDraft", "slug": slug }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let (document, _locale_content) =
+                tokio.block_on(async { runtime.content.propose_draft(draft_args).await })?;
+            let document = document.ok_or_else(|| {
+                WmsError::Transport("putContentDraft returned no content document".to_string())
+            })?;
+            Ok(render_content_document(&document, *json))
+        }
+        ContentCmd::Version {
+            document,
+            locale,
+            source_type,
+            source_ref,
+            apply,
+            json,
+        } => {
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        format!("operation: createContentVersion document={document} locale={locale}"),
+                        "resulting state: one immutable version keyed by the draft content hash"
+                            .to_string(),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "createContentVersion", "documentUuid": document }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let (version, replayed) = tokio.block_on(async {
+                runtime
+                    .content
+                    .snapshot_version(crate::gateway::website_engine::CreateContentVersionArgs {
+                        document_uuid: document.clone(),
+                        locale: Some(locale.clone()),
+                        content: None,
+                        source_type: Some(source_type.clone()),
+                        source_ref: Some(source_ref.clone()),
+                        source_hash: None,
+                    })
+                    .await
+            })?;
+            version
+                .as_ref()
+                .map(|version| render_content_version(version, replayed, *json))
+                .ok_or_else(|| {
+                    WmsError::Transport("createContentVersion returned no version".to_string())
+                })
+        }
+        ContentCmd::RequestReview {
+            subject,
+            subject_type,
+            apply,
+            json,
+        } => {
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        format!(
+                            "operation: requestContentReview subject={subject} subject_type={subject_type}"
+                        ),
+                        "resulting state: one pending review request a person resolves in the workbench"
+                            .to_string(),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "requestContentReview", "subjectUuid": subject }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let (request, replayed) = tokio.block_on(async {
+                runtime
+                    .content
+                    .request_review(crate::gateway::website_engine::RequestContentReviewArgs {
+                        subject_uuid: subject.clone(),
+                        subject_type: Some(subject_type.clone()),
+                        request_type: None,
+                    })
+                    .await
+            })?;
+            request
+                .as_ref()
+                .map(|request| render_content_review(request, replayed, *json))
+                .ok_or_else(|| {
+                    WmsError::Transport("requestContentReview returned no request".to_string())
+                })
+        }
+        ContentCmd::Amend {
+            site,
+            collection,
+            slug,
+            title,
+            document_uuid,
+            expected_revision,
+            locale,
+            document_type,
+            content,
+            version_source_type,
+            version_source_ref,
+            apply,
+            json,
+        } => {
+            let content_value = parse_json_arg(content, "content")?;
+            let draft_args = crate::gateway::website_engine::PutContentDraftArgs {
+                collection_uuid: Some(collection.clone()),
+                content: content_value,
+                document_type: Some(document_type.clone()),
+                document_uuid: document_uuid.clone(),
+                expected_revision: *expected_revision,
+                locale: Some(locale.clone()),
+                site_uuid: Some(site.clone()),
+                slug: Some(slug.clone()),
+                title: Some(title.clone()),
+            };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "composed operations:".to_string(),
+                        format!(
+                            "  1/3 putContentDraft (site={site} collection={collection} slug={slug} locale={locale})"
+                        ),
+                        "  2/3 createContentVersion (document from step 1; immutable, content-hash keyed)"
+                            .to_string(),
+                        "  3/3 requestContentReview (subject = the step 2 version, type content_version)"
+                            .to_string(),
+                        "resulting state: draft revised, one version plus one pending human review"
+                            .to_string(),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": ["putContentDraft", "createContentVersion", "requestContentReview"], "slug": slug }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let amended = tokio.block_on(async {
+                runtime
+                    .content
+                    .amend(draft_args, version_source_type.clone(), version_source_ref.clone())
+                    .await
+            })?;
+            let payload = serde_json::json!({
+                "documentUuid": amended.document.document_uuid,
+                "revision": amended.document.revision,
+                "versionUuid": amended.version.version_uuid,
+                "contentHash": amended.version.content_hash,
+                "versionNo": amended.version.version_no,
+                "versionReplayed": amended.version_replayed(),
+                "requestUuid": amended.request.as_ref().and_then(|r| r.request_uuid.clone()),
+                "status": amended.request.as_ref().and_then(|r| r.status.clone()),
+                "requestReplayed": amended.request_replayed(),
+            });
+            if *json {
+                return Ok(CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS));
+            }
+            let lines = vec![
+                format!(
+                    "document={:?} revision={}",
+                    amended.document.document_uuid.clone().unwrap_or_default(),
+                    amended.document.revision.clone().unwrap_or_default()
+                ),
+                format!(
+                    "version={:?} content_hash={:?} version_no={} replayed={}",
+                    amended.version.version_uuid.clone().unwrap_or_default(),
+                    amended.version.content_hash.as_deref().unwrap_or("-"),
+                    amended.version.version_no.clone().unwrap_or_default(),
+                    amended.version_replayed()
+                ),
+                format!(
+                    "review={:?} status={:?} replayed={}",
+                    amended
+                        .request
+                        .as_ref()
+                        .and_then(|r| r.request_uuid.clone())
+                        .unwrap_or_default(),
+                    amended
+                        .request
+                        .as_ref()
+                        .and_then(|r| r.status.clone())
+                        .unwrap_or_default(),
+                    amended.request_replayed()
+                ),
+            ];
+            Ok(CommandResult::ok(lines, payload))
+        }
+    }
+}
+
+fn render_freeze(
+    manifest: &ReleaseManifest,
+    replayed: bool,
+    item_count: usize,
+    json: bool,
+) -> Result<CommandResult, WmsError> {
+    let payload = serde_json::json!({
+        "manifestUuid": manifest.manifest_uuid,
+        "manifestHash": manifest.manifest_hash,
+        "itemCount": manifest.item_count.clone().unwrap_or(item_count as i64),
+        "replayed": replayed,
+    });
+    if json {
+        return Ok(CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS));
+    }
+    let lines = vec![
+        format!(
+            "manifest={:?} replayed={}",
+            manifest.manifest_uuid.clone().unwrap_or_default(),
+            replayed
+        ),
+        format!(
+            "manifest_hash={:?}",
+            manifest.manifest_hash.as_deref().unwrap_or("-")
+        ),
+        "the frozen manifest is a proposal; a person approves it on the decision surface"
+            .to_string(),
+    ];
+    Ok(CommandResult::ok(lines, payload))
+}
+
+fn render_deploy_run(run: &DeployRun, json: bool) -> Result<CommandResult, WmsError> {
+    let exit = match phase_of(run) {
+        DeployRunPhase::PendingReconciliation => EXIT_PENDING_RECONCILIATION,
+        _ => EXIT_SUCCESS,
+    };
+    let payload = serde_json::json!({
+        "deployRunUuid": run.deploy_run_uuid,
+        "status": run.status,
+        "outcome": run.outcome,
+        "leaseExpiresAt": run.lease_expires_at,
+        "evidence": run.evidence,
+    });
+    if json {
+        return Ok(CommandResult::with_exit(Vec::new(), payload, exit));
+    }
+    let lines = vec![
+        format!(
+            "run={:?} status={:?} outcome={:?}",
+            run.deploy_run_uuid.clone().unwrap_or_default(),
+            run.status.clone().unwrap_or_default(),
+            run.outcome.clone().unwrap_or_default()
+        ),
+        format!(
+            "lease_expires={:?}",
+            run.lease_expires_at.clone().unwrap_or_default()
+        ),
+    ];
+    Ok(CommandResult::with_exit(lines, payload, exit))
+}
+
+fn run_release(runtime: &Runtime, cmd: &ReleaseCmd) -> Result<CommandResult, WmsError> {
+    match cmd {
+        ReleaseCmd::BuildPreflight {
+            site,
+            target,
+            title,
+            items,
+            json,
+        } => {
+            let bindings = parse_release_items(items)?;
+            runtime.release.preflight(&bindings)?;
+            let manifest_hash = ReleaseRuntime::manifest_hash_for(site, target, title, &bindings);
+            let payload = serde_json::json!({
+                "site": site,
+                "target": target,
+                "itemCount": bindings.len(),
+                "manifestHash": manifest_hash,
+            });
+            if *json {
+                return Ok(CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS));
+            }
+            let lines = vec![
+                "preflight (local validation only; no engine call)".to_string(),
+                format!("site={site} target={target} items={}", bindings.len()),
+                format!("manifest_hash={manifest_hash}"),
+                "an identical freeze produces this exact hash, approved by a person on the decision surface"
+                    .to_string(),
+            ];
+            Ok(CommandResult::ok(lines, payload))
+        }
+        ReleaseCmd::Freeze {
+            site,
+            target,
+            title,
+            items,
+            apply,
+            json,
+        } => {
+            let bindings = parse_release_items(items)?;
+            let item_count = bindings.len();
+            if !*apply {
+                runtime.release.preflight(&bindings)?;
+                let manifest_hash =
+                    ReleaseRuntime::manifest_hash_for(site, target, title, &bindings);
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        format!(
+                            "operation: freezeReleaseManifest site={site} target={target} title={title}"
+                        ),
+                        format!("items: {item_count} exact-version binding(s)"),
+                        format!(
+                            "resulting state: manifest_hash={manifest_hash} awaiting human approval"
+                        ),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "freezeReleaseManifest", "manifestHash": manifest_hash }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let frozen = tokio
+                .block_on(async { runtime.release.freeze(site, target, title, &bindings).await })?;
+            render_freeze(&frozen.manifest, frozen.replayed, item_count, *json)
+        }
+        ReleaseCmd::Begin {
+            manifest,
+            manifest_hash,
+            state_dir,
+            apply,
+            json,
+        } => {
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        format!("operation: beginDeployRun manifest={manifest}"),
+                        format!(
+                            "resulting state: one running deploy claim; the minted fence token persists to {:?} and is never rendered",
+                            fence_state_path(state_dir).display().to_string()
+                        ),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "beginDeployRun", "manifestUuid": manifest }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let claim = tokio.block_on(async {
+                runtime
+                    .release
+                    .begin_deploy_run(manifest, manifest_hash)
+                    .await
+            })?;
+            let run = claim.run;
+            let mut lines = vec![format!(
+                "run={:?} status={:?} replayed={}",
+                run.deploy_run_uuid.clone().unwrap_or_default(),
+                run.status.clone().unwrap_or_default(),
+                claim.replayed
+            )];
+            if let (Some(token), Some(run_uuid)) = (&run.fence_token, &run.deploy_run_uuid) {
+                let stored_path = save_fence_token(state_dir, run_uuid, token)?;
+                lines.push(format!(
+                    "fence_token persisted to {stored_path} (never rendered)"
+                ));
+            }
+            let payload = serde_json::json!({
+                "deployRunUuid": run.deploy_run_uuid,
+                "manifestUuid": run.manifest_uuid,
+                "status": run.status,
+                "leaseExpiresAt": run.lease_expires_at,
+                "replayed": claim.replayed,
+                "fenceStatePath": fence_state_path(state_dir).display().to_string(),
+            });
+            if *json {
+                return Ok(CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS));
+            }
+            Ok(CommandResult::ok(lines, payload))
+        }
+        ReleaseCmd::Renew {
+            run: run_uuid,
+            state_dir,
+            fence,
+            apply,
+            json,
+        } => {
+            let fence_source = if fence.is_some() { "explicit" } else { "state file" };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        format!("operation: renewDeployLease run={run_uuid}"),
+                        format!("fence token source: {fence_source} (value never rendered)"),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "renewDeployLease", "deployRunUuid": run_uuid }),
+                ));
+            }
+            let token = resolve_fence(state_dir, run_uuid, fence)?;
+            runtime.release.hold_fence(run_uuid, &token);
+            let tokio = tokio_blocking();
+            let renewed = tokio
+                .block_on(async { runtime.release.renew_deploy_lease(run_uuid).await })?;
+            render_deploy_run(&renewed, *json)
+        }
+        ReleaseCmd::Complete {
+            run: run_uuid,
+            outcome: run_outcome,
+            evidence,
+            state_dir,
+            fence,
+            apply,
+            json,
+        } => {
+            let evidence_value = match evidence.as_deref() {
+                None => None,
+                Some(raw) => Some(parse_json_arg(raw, "evidence")?),
+            };
+            let fence_source = if fence.is_some() { "explicit" } else { "state file" };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        format!(
+                            "operation: completeDeployRun run={run_uuid} outcome={run_outcome}"
+                        ),
+                        format!("fence token source: {fence_source} (value never rendered)"),
+                        "resulting state: completed|failed|unknown; unknown parks the run (exit 4)"
+                            .to_string(),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "completeDeployRun", "deployRunUuid": run_uuid, "outcome": run_outcome }),
+                ));
+            }
+            let token = resolve_fence(state_dir, run_uuid, fence)?;
+            runtime.release.hold_fence(run_uuid, &token);
+            let tokio = tokio_blocking();
+            let completed = tokio.block_on(async {
+                runtime
+                    .release
+                    .complete_deploy_run(run_uuid, run_outcome, evidence_value)
+                    .await
+            })?;
+            render_deploy_run(&completed, *json)
+        }
+        ReleaseCmd::Observe {
+            run: run_uuid,
+            observation,
+            state_dir,
+            fence,
+            apply,
+            json,
+        } => {
+            let observation_value = parse_json_arg(observation, "observation")?;
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        format!("operation: appendProviderDeployment run={run_uuid}"),
+                        "the observation is signed with the tenant HMAC; identical observations replay"
+                            .to_string(),
+                    ],
+                    serde_json::json!({ "mode": "preview", "operation": "appendProviderDeployment", "deployRunUuid": run_uuid }),
+                ));
+            }
+            let token = resolve_fence(state_dir, run_uuid, fence)?;
+            runtime.release.hold_fence(run_uuid, &token);
+            let tokio = tokio_blocking();
+            let (observed, replayed) = tokio.block_on(async {
+                runtime.release.observe(run_uuid, &observation_value).await
+            })?;
+            let observed = observed.ok_or_else(|| {
+                WmsError::Transport(
+                    "appendProviderDeployment returned no observation".to_string(),
+                )
+            })?;
+            let payload = serde_json::json!({
+                "providerUuid": observed.provider_uuid,
+                "observationHash": observed.observation_hash,
+                "replayed": replayed,
+            });
+            if *json {
+                return Ok(CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS));
+            }
+            let lines = vec![format!(
+                "observation_hash={:?} replayed={}",
+                observed.observation_hash.clone().unwrap_or_default(),
+                replayed
+            )];
+            Ok(CommandResult::ok(lines, payload))
+        }
+        ReleaseCmd::Reconcile { manifest, json } => {
+            let tokio = tokio_blocking();
+            let runs = tokio.block_on(async { runtime.release.reconcile_state(manifest).await })?;
+            let rows = runs.deploy_run_list.clone().unwrap_or_default();
+            let parked = rows
+                .iter()
+                .filter(|row| matches!(phase_of(row), DeployRunPhase::PendingReconciliation))
+                .count();
+            let exit = if parked > 0 {
+                EXIT_PENDING_RECONCILIATION
+            } else {
+                EXIT_SUCCESS
+            };
+            let payload = serde_json::json!({
+                "manifestUuid": manifest,
+                "parked": parked,
+                "runs": rows.iter().map(|row| serde_json::json!({
+                    "deployRunUuid": row.deploy_run_uuid,
+                    "status": row.status,
+                    "outcome": row.outcome,
+                    "evidence": row.evidence,
+                })).collect::<Vec<serde_json::Value>>(),
+            });
+            if *json {
+                return Ok(CommandResult::with_exit(Vec::new(), payload, exit));
+            }
+            let mut lines = rows
+                .iter()
+                .map(|row| {
+                    format!(
+                        "run={:?} status={:?} outcome={:?}",
+                        row.deploy_run_uuid.clone().unwrap_or_default(),
+                        row.status.clone().unwrap_or_default(),
+                        row.outcome.clone().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>();
+            lines.push(if parked > 0 {
+                format!(
+                    "{parked} run(s) parked in pending_reconciliation; reconciliation is separate work, not a retry"
+                )
+            } else {
+                "no parked runs; reconciliation complete".to_string()
+            });
+            Ok(CommandResult::with_exit(lines, payload, exit))
+        }
+    }
 }

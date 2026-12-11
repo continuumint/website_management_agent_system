@@ -111,6 +111,16 @@ pub struct ReleaseRuntime {
 }
 
 impl ReleaseRuntime {
+    /// Present an externally held plaintext fence token for this run.
+    /// The CLI persists the minted token to its local state file
+    /// between invocations and hands it back here; the token is never
+    /// logged, echoed, or returned from a later read.
+    pub fn hold_fence(&self, deploy_run_uuid: &str, fence_token: &str) {
+        self.fences
+            .lock()
+            .expect("fence tokens")
+            .insert(deploy_run_uuid.to_string(), fence_token.to_string());
+    }
     pub fn new(client: WebsiteEngineClient, hmac_secret: Vec<u8>) -> Self {
         Self {
             client,
