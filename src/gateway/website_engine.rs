@@ -420,6 +420,7 @@ pub fn graphql_document(operation: &str, field: &str) -> Result<&'static str, Wm
 // ---------------------------------------------------------------------------
 
 /// Typed client for the frozen Website Engine contract.
+#[derive(Clone)]
 pub struct WebsiteEngineClient {
     transport: Arc<dyn Transport>,
 }

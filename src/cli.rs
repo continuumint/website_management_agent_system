@@ -306,38 +306,27 @@ fn run_assistant(runtime: &Runtime, cmd: &AssistantCmd) -> Result<CommandResult,
         } => {
             let tokio = tokio_blocking();
             let rendered = tokio.block_on(async {
-                // Session creation binds the answer to the site and the
-                // site's active config version; forged/unknown hosts and
-                // sessions are rejected before any skill runs.
-                let (session, _replayed) = runtime
-                    .orchestrator
-                    .website
-                    .create_assistant_session(
-                        crate::gateway::website_engine::CreateAssistantSessionArgs {
-                            site_uuid: site.clone(),
-                            token: question_session_token(question),
-                        },
-                    )
-                    .await?;
-                let session_row = session.as_ref().ok_or_else(|| {
-                    WmsError::Transport("no assistant session returned".to_string())
-                })?;
-                let session_uuid = session_row.session_uuid.clone().ok_or_else(|| {
-                    WmsError::Transport("session row missing identity".to_string())
-                })?;
-                let config_uuid = session_row
-                    .config_version_uuid
-                    .clone()
-                    .unwrap_or_else(|| "config-version-offline-1".to_string());
-                let result = knowledge_answer::knowledge_answer(
+                // Config-pinned, protect-gated session runtime: forged
+                // sites/tokens are refused with structured codes at
+                // the engine boundary; oversized messages and an
+                // exhausted session budget are refused before any
+                // model or handoff work.
+                let mut visitor = crate::assistant::session::SessionRuntime::open(
+                    &runtime.orchestrator.website,
                     &runtime.policy,
-                    &runtime.policy.policy.assistant,
-                    &session_uuid,
-                    &config_uuid,
+                    DEFAULT_CONSENT_POLICY_VERSION,
+                    site,
+                    &question_session_token(question),
                     locale,
-                    question,
-                )?;
-                render_answer(&result, &session_uuid, &config_uuid, *json)
+                )
+                .await?;
+                let result = visitor.answer(question).await?;
+                render_answer(
+                    &result,
+                    &visitor.session_uuid,
+                    &visitor.pin.config_version_uuid,
+                    *json,
+                )
             })?;
             Ok(rendered)
         }

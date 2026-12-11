@@ -8,7 +8,9 @@ pub mod knowledge_answer;
 pub mod lead_reconcile;
 pub mod lead_review;
 pub mod lead_submit;
-
+pub mod model;
+pub mod pin;
+pub mod session;
 use std::sync::Arc;
 
 use crate::config::VerifiedPolicy;

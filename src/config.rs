@@ -70,11 +70,29 @@ pub struct KnowledgeEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssistantModelPolicy {
+    /// Pinned provider identity. Offline phase 0-1 runs the labeled
+    /// fictional fixture provider only; any real provider name is
+    /// refused at config resolution (no live model calls).
+    pub provider: String,
+    pub name: String,
+    pub terms_version: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AssistantPolicy {
     pub permitted_lead_fields: Vec<String>,
     pub prohibited_lead_categories: Vec<String>,
     pub max_lead_fields: u32,
     pub max_question_chars: u32,
+    /// Per-session rate limit and message budget: the protect stage
+    /// blocks a session after this many accepted visitor messages
+    /// (plan §4.2) with the reserved blocked surface (exit 2).
+    pub max_session_messages: u32,
+    /// Pinned model provider/model/terms for the reviewed config.
+    pub model: AssistantModelPolicy,
+    /// Session lifetime policy carried by the reviewed config version.
+    pub session_expiry_policy: serde_json::Value,
     pub retention_days: u32,
     pub contact_purpose: String,
     /// Localized disclosure text keyed by locale.

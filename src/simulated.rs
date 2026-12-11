@@ -306,13 +306,16 @@ impl SimulatedEngines {
     /// engine's repo semantics (same token replays the same session).
     fn op_create_assistant_session(&self, variables: &Value) -> Result<Value, GatewayFailure> {
         let site_uuid = string_arg(variables, "siteUuid");
-        let token = string_arg(variables, "token");
-        if token.is_empty() {
+        if site_uuid != self.config.site_uuid {
             return Ok(Self::error_envelope(
                 "createAssistantSession",
-                Self::structured_error("CONFLICT", "site does not exist in this tenant partition"),
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    "site does not belong to this tenant partition",
+                ),
             ));
         }
+        let token = string_arg(variables, "token");
         let token_hash = content_hash(&Value::String(token.clone()));
         if let Some(existing_uuid) = self
             .session_by_token_hash
