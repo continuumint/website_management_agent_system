@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "operation": "requestContentReview",
+  "request": {
+    "subjectUuid": "ver-1"
+  },
+  "data": {
+    "requestContentReview": {
+      "decisionRequest": {
+        "partitionKey": "part-1",
+        "requestUuid": "req-1",
+        "siteUuid": "site-1",
+        "subjectType": "content_version",
+        "subjectUuid": "ver-1",
+        "subjectHash": "aa11",
+        "requestType": "content_review",
+        "requestedBy": "agent-runtime-1",
+        "status": "pending",
+        "resolvedDecisionUuid": null,
+        "revision": 1,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z"
+      },
+      "replayed": false
+    }
+  }
+}

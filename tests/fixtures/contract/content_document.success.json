@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "operation": "contentDocument",
+  "request": {
+    "documentUuid": "doc-1"
+  },
+  "data": {
+    "contentDocument": {
+      "partitionKey": "part-1",
+      "documentUuid": "doc-1",
+      "siteUuid": "site-1",
+      "collectionUuid": "col-1",
+      "slug": "welcome",
+      "title": "Welcome",
+      "documentType": "page",
+      "source": "manual",
+      "revision": 2,
+      "createdBy": "someone",
+      "createdAt": "2026-12-10T00:00:00Z",
+      "updatedBy": "someone",
+      "updatedAt": "2026-12-10T00:00:00Z"
+    }
+  }
+}

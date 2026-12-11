@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "operation": "putContentDraft",
+  "request": {
+    "collectionUuid": "col-1",
+    "content": {
+      "body": "hello"
+    },
+    "documentUuid": "doc-1",
+    "expectedRevision": 1,
+    "locale": "en"
+  },
+  "data": {
+    "putContentDraft": {
+      "contentDocument": {
+        "partitionKey": "part-1",
+        "documentUuid": "doc-1",
+        "siteUuid": "site-1",
+        "collectionUuid": "col-1",
+        "slug": "welcome",
+        "title": "Welcome",
+        "documentType": "page",
+        "source": "manual",
+        "revision": 2,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z"
+      },
+      "localeContent": {
+        "partitionKey": "part-1",
+        "localeContentUuid": "loc-1",
+        "siteUuid": "site-1",
+        "documentUuid": "doc-1",
+        "locale": "en",
+        "status": "draft",
+        "content": {
+          "body": "hello"
+        },
+        "source": "manual",
+        "revision": 2,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z"
+      }
+    }
+  }
+}

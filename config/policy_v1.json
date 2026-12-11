@@ -54,16 +54,24 @@
       "mutationOperations": [
         "activateAssistantConfig",
         "createAssistantSession",
+        "createContentVersion",
         "createSite",
         "createTenant",
         "expireAssistantSession",
+        "importShadowContent",
         "prepareLeadHandoff",
         "putAssistantConfigVersion",
+        "putContentDraft",
         "reconcileLeadHandoff",
-        "recordLeadHandoffOutcome"
+        "recordLeadHandoffOutcome",
+        "requestContentReview"
       ],
       "queryOperations": [
         "assistantConfigVersionsBySite",
+        "contentDocument",
+        "contentDocumentList",
+        "contentDocumentVersionsByDocument",
+        "decisionRequestList",
         "leadHandoff",
         "leadHandoffList",
         "marketingConnectionsBySite",
@@ -81,5 +89,5 @@
     },
     "policyVersion": 1
   },
-  "sha256": "abc085a2e0705230af8b9e49846a28db85562b512586f50dd0a9c50f3becd0f6"
+  "sha256": "dec4735b2914f42bb7b212044a01089c497c1eefab1c0c42f4fc438a95c48414"
 }

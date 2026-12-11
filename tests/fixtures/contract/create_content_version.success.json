@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "operation": "createContentVersion",
+  "request": {
+    "documentUuid": "doc-1",
+    "locale": "en",
+    "sourceRef": "main",
+    "sourceHash": "cc33",
+    "sourceType": "manual"
+  },
+  "data": {
+    "createContentVersion": {
+      "contentVersion": {
+        "partitionKey": "part-1",
+        "versionUuid": "ver-1",
+        "siteUuid": "site-1",
+        "documentUuid": "doc-1",
+        "localeContentUuid": "loc-1",
+        "locale": "en",
+        "versionNo": 1,
+        "contentHash": "aa11",
+        "content": {
+          "body": "hello"
+        },
+        "sourceType": "manual",
+        "sourceRef": "main",
+        "sourceHash": "cc33",
+        "revision": 1,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z"
+      },
+      "replayed": false
+    }
+  }
+}

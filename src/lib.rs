@@ -3,6 +3,7 @@
 pub mod assistant;
 pub mod cli;
 pub mod config;
+pub mod content;
 pub mod exit_codes;
 pub mod gateway;
 pub mod marketing;

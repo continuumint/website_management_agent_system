@@ -12,9 +12,11 @@ use wms::config::load_policy_bytes;
 use wms::exit_codes::{ContractErrorCode, EngineErrorPayload};
 use wms::gateway::marketing_engine::{LocalLeadIntakePayload, ReceiptLookupPayload};
 use wms::gateway::website_engine::{
-    ActivateAssistantConfigPayload, AssistantSession, CreateAssistantSessionPayload,
-    CreateSitePayload, CreateTenantPayload, LeadHandoff, LeadHandoffQueryPayload,
-    PrepareLeadHandoffPayload, PutAssistantConfigVersionPayload, Site, Tenant,
+    ActivateAssistantConfigPayload, AssistantSession, ContentDocument, ContentDocumentList,
+    ContentVersionList, CreateContentVersionPayload, DecisionRequestList, CreateAssistantSessionPayload, CreateSitePayload,
+    CreateTenantPayload, ImportShadowContentPayload, LeadHandoff, LeadHandoffQueryPayload,
+    PrepareLeadHandoffPayload, PutAssistantConfigVersionPayload, PutContentDraftPayload,
+    RequestContentReviewPayload, Site, Tenant,
 };
 use wms::marketing::handoff::HandoffState;
 
@@ -124,11 +126,47 @@ fn every_fixture_matches_the_frozen_contract() {
             }
             "lookupLocalLeadReceipt" => {
                 let parsed: ReceiptLookupPayload = parse_payload(&payload, &name);
-                if (parsed.receipt_found.unwrap_or(true)) {
+                if parsed.receipt_found.unwrap_or(true) {
                     assert!(parsed.receipt.is_some(), "{name}");
                 } else if let Some(reason) = &parsed.reason {
                     assert_eq!(reason, "no_commit", "{name}");
                 }
+            }
+            "contentDocument" => {
+                let parsed: Option<ContentDocument> = parse_payload(&payload, &name);
+                assert!(parsed.is_some(), "{name}");
+            }
+            "contentDocumentList" => {
+                let parsed: ContentDocumentList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "contentDocumentVersionsByDocument" => {
+                let parsed: ContentVersionList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "decisionRequestList" => {
+                let parsed: DecisionRequestList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "putContentDraft" => {
+                let parsed: PutContentDraftPayload = parse_payload(&payload, &name);
+                assert!(parsed.content_document.is_some(), "{name}");
+                assert!(parsed.locale_content.is_some(), "{name}");
+            }
+            "createContentVersion" => {
+                let parsed: CreateContentVersionPayload = parse_payload(&payload, &name);
+                assert!(parsed.content_version.is_some(), "{name}");
+                assert_eq!(parsed.replayed, Some(false), "{name}");
+            }
+            "importShadowContent" => {
+                let parsed: ImportShadowContentPayload = parse_payload(&payload, &name);
+                assert!(parsed.import_batch.is_some(), "{name}");
+                assert_eq!(parsed.replayed, Some(false), "{name}");
+            }
+            "requestContentReview" => {
+                let parsed: RequestContentReviewPayload = parse_payload(&payload, &name);
+                assert!(parsed.decision_request.is_some(), "{name}");
+                assert!(parsed.replayed.is_some(), "{name}");
             }
             other => panic!("fixture {name}: unhandled operation {other}"),
         }

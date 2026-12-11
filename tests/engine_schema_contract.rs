@@ -1,22 +1,16 @@
-//! Engine-schema contract check (frozen phase 0-1 contract, §0).
+//! Engine-schema contract check (frozen contract, §0).
 //!
 //! The client must not hand-mirror the engine's GraphQL surface. This
 //! module parses the pinned schema snapshot (`tests/fixtures/
 //! engine_schema_snapshot.graphql`, byte-verified against the engine
-//! snapshot at commit `11206a95` (contract v0.2) and mechanically proves:
-//!
+//! snapshot at commit `a2cc5361` (contract v0.3) and mechanically proves:
 //! - the pinned artifact's pin header and body SHA256,
-//! - that every frozen mutation and the `leadHandoff` query exist in
-//!   the parsed SDL with exactly matching casing, plus the contract
-//!   error codes on the engine's `ErrorCode` enum,
-//! - that every offline contract fixture's operation name, request
-//!   variable names, and mutation payload class cross-check against
-//!   the parsed SDL (mismatches denied).
 //! - the contract v0.2 readiness addition: the `siteReadiness` query,
 //!   its exact variable argument, and the `SiteReadinessType` field set.
 //! - the restored per-site `site(siteUuid)` query and its return class.
-//!
-//! Offline only: no network, no engine process — just SDL text.
+//! - the contract v0.3 content-governance addition: the four content
+//!   reads, the five content/decision mutations, and the pinned field
+//!   sets of the new payload classes.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,16 +19,16 @@ use graphql_parser::schema::{parse_schema, Definition, Document, Type, TypeDefin
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-/// The pinned artifact's header block (leading comment lines).
-const PIN_HEADER_LINES: usize = 5;
-const ENGINE_COMMIT: &str = "11206a95";
+const PIN_HEADER_LINES: usize = 6;
+const ENGINE_COMMIT: &str = "a2cc5361";
 /// SHA256 prefix of the unpinned engine snapshot body (frozen contract).
-const SNAPSHOT_SHA256_PREFIX: &str = "216015030e9f5f3e";
+const SNAPSHOT_SHA256_PREFIX: &str = "20fdc02e52d6976cb7";
 /// Full SHA256 of the pinned body for the byte-strict integrity check.
-const SNAPSHOT_SHA256: &str = "216015030e9f5f3e3917536517dd33210c67e8a8e8180d85d7251cfda545ff64";
+const SNAPSHOT_SHA256: &str = "20fdc02e52d6976cb7089894092830dd960bd877060ba759eebb846c8691fdf5";
 
-/// The frozen operation surface: nine mutations plus the lead-handoff query.
-const FROZEN_MUTATIONS: [&str; 9] = [
+/// The frozen operation surface: fourteen mutations plus the five
+/// contract queries.
+const FROZEN_MUTATIONS: [&str; 14] = [
     "createTenant",
     "createSite",
     "putAssistantConfigVersion",
@@ -44,8 +38,19 @@ const FROZEN_MUTATIONS: [&str; 9] = [
     "prepareLeadHandoff",
     "recordLeadHandoffOutcome",
     "reconcileLeadHandoff",
+    "putContentDraft",
+    "createContentVersion",
+    "importShadowContent",
+    "requestContentReview",
+    "recordContentDecision",
 ];
-const FROZEN_QUERIES: [&str; 1] = ["leadHandoff"];
+const FROZEN_QUERIES: [&str; 5] = [
+    "leadHandoff",
+    "contentDocument",
+    "contentDocumentList",
+    "contentDocumentVersionsByDocument",
+    "decisionRequestList",
+];
 /// Contract error codes the client must be able to surface (§0).
 const CONTRACT_ERROR_CODES: [&str; 4] = [
     "FORBIDDEN",
@@ -487,5 +492,158 @@ fn every_contract_fixture_cross_checks_against_the_pinned_sdl() {
     assert!(
         count >= 12,
         "expected at least 12 SDL-carrying contract fixtures, got {count}"
+    );
+}
+
+/// The contract v0.3 content mutations and their pinned payload
+/// classes (SDL return types).
+const CONTENT_MUTATION_RETURNS: [(&str, &str); 5] = [
+    ("putContentDraft", "PutContentDraft"),
+    ("createContentVersion", "CreateContentVersion"),
+    ("importShadowContent", "ImportShadowContent"),
+    ("requestContentReview", "RequestContentReview"),
+    ("recordContentDecision", "RecordContentDecision"),
+];
+/// The contract v0.3 content reads and their pinned return classes.
+const CONTENT_QUERY_RETURNS: [(&str, &str); 4] = [
+    ("contentDocument", "ContentDocumentType"),
+    ("contentDocumentList", "ContentDocumentListType"),
+    ("contentDocumentVersionsByDocument", "ContentVersionListType"),
+    ("decisionRequestList", "DecisionRequestListType"),
+];
+/// The pinned field sets of the new v0.3 payload classes, in SDL order.
+const CONTENT_TYPE_FIELDS: [(&str, &[&str]); 4] = [
+    ("ContentDocumentType", &CONTENT_DOCUMENT_FIELDS),
+    ("ContentVersionType", &CONTENT_VERSION_FIELDS),
+    ("DecisionRequestType", &DECISION_REQUEST_FIELDS),
+    ("ImportBatchType", &IMPORT_BATCH_FIELDS),
+];
+const CONTENT_DOCUMENT_FIELDS: [&str; 13] = [
+    "partitionKey",
+    "documentUuid",
+    "siteUuid",
+    "collectionUuid",
+    "slug",
+    "title",
+    "documentType",
+    "source",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+const CONTENT_VERSION_FIELDS: [&str; 17] = [
+    "partitionKey",
+    "versionUuid",
+    "siteUuid",
+    "documentUuid",
+    "localeContentUuid",
+    "locale",
+    "versionNo",
+    "contentHash",
+    "content",
+    "sourceType",
+    "sourceRef",
+    "sourceHash",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+const DECISION_REQUEST_FIELDS: [&str; 15] = [
+    "partitionKey",
+    "requestUuid",
+    "siteUuid",
+    "subjectType",
+    "subjectUuid",
+    "subjectHash",
+    "requestType",
+    "requestedBy",
+    "status",
+    "resolvedDecisionUuid",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+const IMPORT_BATCH_FIELDS: [&str; 15] = [
+    "partitionKey",
+    "batchUuid",
+    "siteUuid",
+    "sourceType",
+    "sourceRef",
+    "pinnedCommit",
+    "sourceHash",
+    "documentCount",
+    "status",
+    "dedupeKey",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+
+#[test]
+fn content_governance_surface_is_pinned_to_the_sdl() {
+    let sdl = parse_pinned();
+
+    // Every content mutation exists with exact casing and returns its
+    // pinned payload class.
+    for (operation, returns) in CONTENT_MUTATION_RETURNS {
+        assert!(
+            sdl.field_args(MUTATION_ROOT, operation).is_some(),
+            "pinned SDL: content mutation {operation} missing"
+        );
+        let observed = sdl
+            .field_return(MUTATION_ROOT, operation)
+            .unwrap_or_else(|| panic!("pinned SDL: {operation} return type"));
+        assert_eq!(
+            observed, returns,
+            "pinned SDL: {operation} return class drifted"
+        );
+    }
+    // Every content read exists with exact casing and its pinned
+    // return class.
+    for (operation, returns) in CONTENT_QUERY_RETURNS {
+        assert!(
+            sdl.field_args(QUERY_ROOT, operation).is_some(),
+            "pinned SDL: content query {operation} missing"
+        );
+        let observed = sdl
+            .field_return(QUERY_ROOT, operation)
+            .unwrap_or_else(|| panic!("pinned SDL: {operation} return type"));
+        assert_eq!(
+            observed, returns,
+            "pinned SDL: {operation} return class drifted"
+        );
+    }
+    // The pinned payload-class field sets, in SDL order, are intact.
+    for (type_name, fields) in CONTENT_TYPE_FIELDS {
+        let field_names: Vec<String> = sdl
+            .objects
+            .get(type_name)
+            .unwrap_or_else(|| panic!("pinned SDL: {type_name} missing"))
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+        let pinned: Vec<String> = fields.iter().map(|name| name.to_string()).collect();
+        assert_eq!(
+            field_names, pinned,
+            "pinned SDL: {type_name} field set drifted from the contract v0.3 pin"
+        );
+    }
+    // The `recordContentDecision` engine trap: `approved_by` exists on
+    // the argument surface as a rejection catch only, so the client
+    // must never send it.
+    let args = sdl
+        .field_args(MUTATION_ROOT, "recordContentDecision")
+        .unwrap_or_else(|| panic!("pinned SDL: recordContentDecision missing"));
+    assert!(
+        args.iter().any(|(name, _)| name == "approvedBy"),
+        "pinned SDL: recordContentDecision lost the approved_by rejection trap"
     );
 }

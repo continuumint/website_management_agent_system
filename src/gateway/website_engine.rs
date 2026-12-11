@@ -130,6 +130,139 @@ pub struct Site {
     pub active_assistant_config_version: Option<Value>,
 }
 
+/// Engine `ContentDocumentType` (contract v0.3, E-05).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ContentDocument {
+    pub partition_key: Option<String>,
+    pub document_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub collection_uuid: Option<String>,
+    pub slug: Option<String>,
+    pub title: Option<String>,
+    pub document_type: Option<String>,
+    pub source: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `ContentDocumentListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ContentDocumentList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub content_document_list: Option<Vec<ContentDocument>>,
+}
+
+/// Engine `LocaleContentType` — the per-locale draft under review.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct LocaleContent {
+    pub partition_key: Option<String>,
+    pub locale_content_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub document_uuid: Option<String>,
+    pub locale: Option<String>,
+    pub status: Option<String>,
+    pub content: Option<Value>,
+    pub source: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `ContentVersionType` — one immutable, hash-keyed snapshot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ContentVersion {
+    pub partition_key: Option<String>,
+    pub version_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub document_uuid: Option<String>,
+    pub locale_content_uuid: Option<String>,
+    pub locale: Option<String>,
+    pub version_no: Option<i64>,
+    pub content_hash: Option<String>,
+    pub content: Option<Value>,
+    pub source_type: Option<String>,
+    pub source_ref: Option<String>,
+    pub source_hash: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `ContentVersionListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ContentVersionList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub content_version_list: Option<Vec<ContentVersion>>,
+}
+
+/// Engine `DecisionRequestType` — the human-review request row.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct DecisionRequest {
+    pub partition_key: Option<String>,
+    pub request_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub subject_type: Option<String>,
+    pub subject_uuid: Option<String>,
+    pub subject_hash: Option<String>,
+    pub request_type: Option<String>,
+    pub requested_by: Option<String>,
+    pub status: Option<String>,
+    pub resolved_decision_uuid: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `DecisionRequestListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct DecisionRequestList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub decision_request_list: Option<Vec<DecisionRequest>>,
+}
+
+/// Engine `ImportBatchType` — one pinned-commit shadow import.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ImportBatch {
+    pub partition_key: Option<String>,
+    pub batch_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub source_type: Option<String>,
+    pub source_ref: Option<String>,
+    pub pinned_commit: Option<String>,
+    pub source_hash: Option<String>,
+    pub document_count: Option<i64>,
+    pub status: Option<String>,
+    pub dedupe_key: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Typed argument structs (engine mutation Arguments classes).
 // ---------------------------------------------------------------------------
@@ -270,6 +403,111 @@ pub struct LeadHandoffQueryArgs {
     pub handoff_uuid: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentDocumentQueryArgs {
+    pub document_uuid: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentDocumentListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentDocumentVersionsArgs {
+    pub document_uuid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionRequestListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PutContentDraftArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection_uuid: Option<String>,
+    /// The proposed draft content; required by the frozen contract.
+    pub content: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateContentVersionArgs {
+    pub document_uuid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    /// `None` snapshots the stored draft content verbatim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportShadowContentArgs {
+    pub site_uuid: String,
+    /// One document entry as a raw JSON object (engine contract:
+    /// `[JSONString]` entries with at least `slug`).
+    pub documents: Vec<Value>,
+    pub pinned_commit: String,
+    pub source_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestContentReviewArgs {
+    pub subject_uuid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_type: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Mutation payloads (frozen shapes).
 // ---------------------------------------------------------------------------
@@ -334,6 +572,43 @@ pub struct LeadHandoffQueryPayload {
     pub error: Option<EngineErrorPayload>,
 }
 
+
+// Query payloads mirror the SDL return classes directly: the single
+// read returns an optional `ContentDocument`, the list reads return
+// their `*ListType` envelope (page size, page number, total, items),
+// re-exported above.
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PutContentDraftPayload {
+    pub content_document: Option<ContentDocument>,
+    pub locale_content: Option<LocaleContent>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateContentVersionPayload {
+    pub content_version: Option<ContentVersion>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportShadowContentPayload {
+    pub import_batch: Option<ImportBatch>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RequestContentReviewPayload {
+    pub decision_request: Option<DecisionRequest>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
 // ---------------------------------------------------------------------------
 // Static GraphQL documents (compile-time contract spelling).
 // ---------------------------------------------------------------------------
@@ -398,6 +673,57 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             "query LeadHandoff($handoffUuid: String!) {",
             " leadHandoff(handoffUuid: $handoffUuid)",
             " { leadHandoff { partitionKey handoffUuid sessionUuid siteUuid marketingConnectionUuid submissionKey confirmedPayloadHmac consentPolicyVersion remoteReceiptReference recoveryState revision createdAt updatedAt } }",
+            "}"
+        ),
+        ("putContentDraft", "PutContentDraft") => concat!(
+            "mutation PutContentDraft($documentUuid: String, $siteUuid: String, $collectionUuid: String, $slug: String, $title: String, $documentType: String, $locale: String, $content: JSONString!, $expectedRevision: Int) {",
+            " putContentDraft(documentUuid: $documentUuid, siteUuid: $siteUuid, collectionUuid: $collectionUuid, slug: $slug, title: $title, documentType: $documentType, locale: $locale, content: $content, expectedRevision: $expectedRevision)",
+            " { contentDocument { partitionKey documentUuid siteUuid collectionUuid slug title documentType source revision } localeContent { partitionKey localeContentUuid siteUuid documentUuid locale status content revision source } error { code message } }",
+            "}"
+        ),
+        ("createContentVersion", "CreateContentVersion") => concat!(
+            "mutation CreateContentVersion($documentUuid: String!, $locale: String, $content: JSONString, $sourceType: String, $sourceRef: String, $sourceHash: String) {",
+            " createContentVersion(documentUuid: $documentUuid, locale: $locale, content: $content, sourceType: $sourceType, sourceRef: $sourceRef, sourceHash: $sourceHash)",
+            " { contentVersion { partitionKey versionUuid siteUuid documentUuid localeContentUuid locale versionNo contentHash content sourceType sourceRef sourceHash revision } replayed error { code message } }",
+            "}"
+        ),
+        ("importShadowContent", "ImportShadowContent") => concat!(
+            "mutation ImportShadowContent($siteUuid: String!, $sourceType: String, $sourceRef: String, $pinnedCommit: String!, $sourceHash: String!, $documents: [JSONString]!) {",
+            " importShadowContent(siteUuid: $siteUuid, sourceType: $sourceType, sourceRef: $sourceRef, pinnedCommit: $pinnedCommit, sourceHash: $sourceHash, documents: $documents)",
+            " { importBatch { partitionKey batchUuid siteUuid sourceType sourceRef pinnedCommit sourceHash documentCount status dedupeKey revision } replayed error { code message } }",
+            "}"
+        ),
+        ("requestContentReview", "RequestContentReview") => concat!(
+            "mutation RequestContentReview($subjectUuid: String!, $subjectType: String, $requestType: String) {",
+            " requestContentReview(subjectUuid: $subjectUuid, subjectType: $subjectType, requestType: $requestType)",
+            " { decisionRequest { partitionKey requestUuid siteUuid subjectType subjectUuid subjectHash requestType requestedBy status resolvedDecisionUuid revision } replayed error { code message } }",
+            "}"
+        ),
+        // `recordContentDecision` is deliberately absent: decisions are
+        // recorded by a person in the workbench, never by this agent
+        // runtime (the engine rejects agent principals FORBIDDEN).
+        ("contentDocument", "ContentDocument") => concat!(
+            "query ContentDocument($documentUuid: ID!) {",
+            " contentDocument(documentUuid: $documentUuid)",
+            " { contentDocument { partitionKey documentUuid siteUuid collectionUuid slug title documentType source revision } }",
+            "}"
+        ),
+        ("contentDocumentList", "ContentDocumentList") => concat!(
+            "query ContentDocumentList($siteUuid: String, $documentType: String, $pageNumber: Int, $limit: Int) {",
+            " contentDocumentList(siteUuid: $siteUuid, documentType: $documentType, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total contentDocumentList { partitionKey documentUuid siteUuid collectionUuid slug title documentType source revision } }",
+            "}"
+        ),
+        ("contentDocumentVersionsByDocument", "ContentDocumentVersionsByDocument") => concat!(
+            "query ContentDocumentVersionsByDocument($documentUuid: ID!, $pageNumber: Int, $limit: Int) {",
+            " contentDocumentVersionsByDocument(documentUuid: $documentUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total contentVersionList { partitionKey versionUuid siteUuid documentUuid localeContentUuid locale versionNo contentHash content sourceType sourceRef sourceHash revision } }",
+            "}"
+        ),
+        ("decisionRequestList", "DecisionRequestList") => concat!(
+            "query DecisionRequestList($status: String, $pageNumber: Int, $limit: Int) {",
+            " decisionRequestList(status: $status, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total decisionRequestList { partitionKey requestUuid siteUuid subjectType subjectUuid subjectHash requestType requestedBy status resolvedDecisionUuid revision } }",
             "}"
         ),
         _ => return None,
@@ -632,6 +958,126 @@ impl WebsiteEngineClient {
         match payload.error {
             Some(error) => Err(error.into_wms_error()),
             None => Ok(payload.lead_handoff),
+
         }
     }
+    pub async fn content_document(
+        &self,
+        args: ContentDocumentQueryArgs,
+    ) -> Result<Option<ContentDocument>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<Option<ContentDocument>>("contentDocument", "ContentDocument", variables)
+            .await
+    }
+
+    pub async fn content_document_list(
+        &self,
+        args: ContentDocumentListArgs,
+    ) -> Result<ContentDocumentList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<ContentDocumentList>("contentDocumentList", "ContentDocumentList", variables)
+            .await
+    }
+
+    pub async fn content_document_versions_by_document(
+        &self,
+        args: ContentDocumentVersionsArgs,
+    ) -> Result<ContentVersionList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<ContentVersionList>(
+            "contentDocumentVersionsByDocument",
+            "ContentDocumentVersionsByDocument",
+            variables,
+        )
+        .await
+    }
+
+    pub async fn decision_request_list(
+        &self,
+        args: DecisionRequestListArgs,
+    ) -> Result<DecisionRequestList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<DecisionRequestList>("decisionRequestList", "DecisionRequestList", variables)
+            .await
+    }
+
+    /// Propose or revise a content draft. Agent principals are allowed
+    /// here: the draft is a proposal, a human reviews it later.
+    pub async fn put_content_draft(
+        &self,
+        args: PutContentDraftArgs,
+    ) -> Result<(Option<ContentDocument>, Option<LocaleContent>), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<PutContentDraftPayload>(
+                "putContentDraft",
+                "PutContentDraft",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.content_document, payload.locale_content)),
+        }
+    }
+
+    pub async fn create_content_version(
+        &self,
+        args: CreateContentVersionArgs,
+    ) -> Result<(Option<ContentVersion>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<CreateContentVersionPayload>(
+                "createContentVersion",
+                "CreateContentVersion",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.content_version, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    pub async fn import_shadow_content(
+        &self,
+        args: ImportShadowContentArgs,
+    ) -> Result<(Option<ImportBatch>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<ImportShadowContentPayload>(
+                "importShadowContent",
+                "ImportShadowContent",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.import_batch, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    pub async fn request_content_review(
+        &self,
+        args: RequestContentReviewArgs,
+    ) -> Result<(Option<DecisionRequest>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<RequestContentReviewPayload>(
+                "requestContentReview",
+                "RequestContentReview",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.decision_request, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    // `recordContentDecision` is intentionally NOT exposed as a
+    // client method: deciding a content review is a human act in the
+    // workbench. The engine rejects agent principals with FORBIDDEN,
+    // and `approved_by` exists on the argument surface only as a
+    // rejection trap for forged callers.
 }

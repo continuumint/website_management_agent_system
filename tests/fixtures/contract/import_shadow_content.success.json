@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "operation": "importShadowContent",
+  "request": {
+    "siteUuid": "site-1",
+    "pinnedCommit": "c0ffee0",
+    "sourceHash": "bb22",
+    "sourceType": "git",
+    "documents": [
+      {
+        "slug": "welcome",
+        "title": "Welcome",
+        "collection": {
+          "slug": "imported"
+        },
+        "content": {
+          "body": "hello"
+        },
+        "locale": "en"
+      }
+    ]
+  },
+  "data": {
+    "importShadowContent": {
+      "importBatch": {
+        "partitionKey": "part-1",
+        "batchUuid": "bat-1",
+        "siteUuid": "site-1",
+        "sourceType": "git",
+        "sourceRef": "main",
+        "pinnedCommit": "c0ffee0",
+        "sourceHash": "bb22",
+        "documentCount": 1,
+        "status": "completed",
+        "dedupeKey": "shadow#git#c0ffee0#bb22",
+        "revision": 1,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z"
+      },
+      "replayed": false
+    }
+  }
+}
