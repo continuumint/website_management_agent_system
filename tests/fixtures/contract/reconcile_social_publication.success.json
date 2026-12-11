@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "operation": "reconcileSocialPublication",
+  "request": {
+    "publicationUuid": "spub-0001",
+    "fenceToken": "fence-plaintext-ships-once-0123456789abcdef",
+    "finding": "posted",
+    "providerRefs": ["provider:linkedin:urn:li:share:0001"],
+    "evidence": { "checkedBy": "provider console" }
+  },
+  "data": {
+    "reconcileSocialPublication": {
+      "socialPublication": {
+        "publicationUuid": "spub-0001",
+        "status": "posted",
+        "outcome": "posted",
+        "providerRefs": ["provider:linkedin:urn:li:share:0001"],
+        "reconciliation": { "finding": "posted", "complete": true },
+        "revision": 2
+      }
+    }
+  }
+}

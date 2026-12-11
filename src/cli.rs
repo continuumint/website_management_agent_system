@@ -38,6 +38,7 @@ use crate::assistant::{
 };
 use crate::content::ContentRuntime;
 use crate::performance::PerformanceRuntime;
+use crate::social::SocialRuntime;
 use crate::gateway::Transport;
 use crate::release::{phase_of, DeployRunPhase, ReleaseRuntime};
 
@@ -102,6 +103,15 @@ pub enum Command {
     Performance {
         #[command(subcommand)]
         cmd: PerformanceCmd,
+    },
+    /// Agent social surface (contract v0.7, E-09): drafts, frozen
+    /// versions, fenced per-destination publications, observations
+    /// and reconciliation. Account linking is person-only and never
+    /// on this surface; a publication begins only against the
+    /// engine-recorded human decision.
+    Social {
+        #[command(subcommand)]
+        cmd: SocialCmd,
     },
 }
 
@@ -311,6 +321,113 @@ pub enum PerformanceCmd {
         /// Limitations JSON: inline JSON, or `@file.json`.
         #[arg(long)]
         limitations: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+/// Agent social surface (contract v0.7, E-09). Every write defaults
+/// to preview; `--apply` executes. The publication fence token
+/// persists to `<state-dir>/fence-tokens.json` and is never rendered.
+/// `social begin` never fabricates the human decision (the engine
+/// gates it); `social reconcile` never resolves a not-found claim.
+#[derive(Debug, Parser)]
+pub enum SocialCmd {
+    /// Author one draft (`createSocialPostDraft`).
+    Draft {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        platform: String,
+        /// Inline text or an `@file` path.
+        #[arg(long)]
+        body: String,
+        #[arg(long, default_value = "")]
+        media_refs: String,
+        /// JSON file or inline object holding the link metadata.
+        #[arg(long)]
+        link_metadata: Option<String>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Freeze one draft into an immutable version
+    /// (`freezeSocialPostVersion`); the frozen post hash is what the
+    /// human decision binds. A stale `--expected-draft-revision` is
+    /// STALE_SUBJECT (a draft edit changed the subject).
+    Freeze {
+        #[arg(long)]
+        draft: String,
+        #[arg(long)]
+        expected_draft_revision: Option<i64>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Claim the fenced per-destination publication
+    /// (`beginSocialPublication`). The engine requires the recorded
+    /// human decision bound to the exact post hash AND this
+    /// destination; the CLI never fabricates one. The plaintext fence
+    /// token ships once and persists to the state file.
+    Begin {
+        #[arg(long)]
+        version: String,
+        #[arg(long)]
+        post_hash: String,
+        #[arg(long)]
+        destination: String,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record one fenced provider outcome
+    /// (`recordSocialPublicationObservation`). posted requires a
+    /// durable provider ref; unknown parks the publication (never an
+    /// auto-failure) and requires reconciliation afterwards.
+    Observe {
+        #[arg(long)]
+        publication: String,
+        #[arg(long = "fence-token")]
+        fence: Option<String>,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        /// posted | failed | unknown.
+        #[arg(long)]
+        result: String,
+        #[arg(long = "provider-refs", default_value = "")]
+        provider_refs: String,
+        /// JSON object or `@file` with what the provider returned.
+        #[arg(long)]
+        observation: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Reconcile a parked publication (`reconcileSocialPublication`).
+    /// posted resolves; not-found and still-ambiguous record the
+    /// finding as evidence and KEEP the publication pending (exit 4
+    /// shows the parked run).
+    Reconcile {
+        #[arg(long)]
+        publication: String,
+        #[arg(long = "fence-token")]
+        fence: Option<String>,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        /// posted | not-found | still-ambiguous.
+        #[arg(long)]
+        finding: String,
+        #[arg(long = "provider-refs", default_value = "")]
+        provider_refs: String,
+        #[arg(long)]
+        evidence: Option<String>,
         #[arg(long)]
         apply: bool,
         #[arg(long)]
@@ -562,6 +679,8 @@ pub struct Runtime {
     pub release: ReleaseRuntime,
     /// The performance runtime over the same transport.
     pub performance: PerformanceRuntime,
+    /// The social runtime over the same transport (contract v0.7).
+    pub social: SocialRuntime,
     /// The offline engines when `--transport offline` (demo/test
     /// introspection); `None` for other transports.
     pub offline: Option<Arc<SimulatedEngines>>,
@@ -575,12 +694,14 @@ fn runtime_from_engines(policy: VerifiedPolicy, engines: Arc<SimulatedEngines>) 
     let content = ContentRuntime::new(orchestrator.website.clone());
     let release = ReleaseRuntime::new(orchestrator.website.clone(), SIM_TENANT_SECRET.to_vec());
     let performance = PerformanceRuntime::new(orchestrator.website.clone());
+    let social = SocialRuntime::new(orchestrator.website.clone(), SIM_TENANT_SECRET.to_vec());
     Runtime {
         policy,
         orchestrator,
         content,
         release,
         performance,
+        social,
         offline: Some(engines),
     }
 }
@@ -641,6 +762,7 @@ pub fn run_parsed(cli: Result<Cli, WmsError>) -> Result<CommandResult, WmsError>
         Command::Content { cmd } => run_content(&runtime, cmd),
         Command::Release { cmd } => run_release(&runtime, cmd),
         Command::Performance { cmd } => run_performance(&runtime, cmd),
+        Command::Social { cmd } => run_social(&runtime, cmd),
     }
 }
 
@@ -682,6 +804,7 @@ fn run_parsed_without_runtime(
         Command::Content { cmd } => run_content(&runtime, cmd),
         Command::Release { cmd } => run_release(&runtime, cmd),
         Command::Performance { cmd } => run_performance(&runtime, cmd),
+        Command::Social { cmd } => run_social(&runtime, cmd),
     }
 }
 
@@ -2385,3 +2508,370 @@ fn run_performance(runtime: &Runtime, cmd: &PerformanceCmd) -> Result<CommandRes
     }
 }
 
+// -- social group (contract v0.7, E-09) --------------------------------------
+
+use serde_json::Value;
+use crate::gateway::website_engine::{
+    BeginSocialPublicationArgs, CreateSocialPostDraftArgs, FreezeSocialPostVersionArgs,
+    SocialPublication,
+};
+
+const SOCIAL_RESULTS: [&str; 3] = ["posted", "failed", "unknown"];
+const SOCIAL_FINDINGS: [&str; 3] = ["posted", "not-found", "still-ambiguous"];
+
+fn render_social_publication(publication: &SocialPublication, json: bool) -> CommandResult {
+    let payload = serde_json::json!({
+        "publicationUuid": publication.publication_uuid,
+        "versionUuid": publication.version_uuid,
+        "draftUuid": publication.draft_uuid,
+        "destination": publication.destination,
+        "platform": publication.platform,
+        "postHash": publication.post_hash,
+        "status": publication.status,
+        "outcome": publication.outcome,
+        "providerRefs": publication.provider_refs,
+        "reconciliation": publication.reconciliation,
+        "fenceTokenHash": publication.fence_token_hash,
+    });
+    if json {
+        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    }
+    let lines = vec![
+        format!(
+            "publication={:?} status={:?} outcome={:?} destination={:?}",
+            publication.publication_uuid.clone().unwrap_or_default(),
+            publication.status.clone().unwrap_or_default(),
+            publication.outcome.clone().unwrap_or_default(),
+            publication.destination.clone().unwrap_or_default(),
+        ),
+        format!(
+            "version={:?} postHash={:?} providerRefs=[{}]",
+            publication.version_uuid.clone().unwrap_or_default(),
+            publication.post_hash.clone().unwrap_or_default(),
+            publication
+                .provider_refs
+                .clone()
+                .unwrap_or_default()
+                .join(","),
+        ),
+    ];
+    CommandResult::ok(lines, payload)
+}
+
+fn run_social(runtime: &Runtime, cmd: &SocialCmd) -> Result<CommandResult, WmsError> {
+    let tokio = tokio_blocking();
+    match cmd {
+        SocialCmd::Draft {
+            site,
+            platform,
+            body,
+            media_refs,
+            link_metadata,
+            apply,
+            json,
+        } => {
+            let body = read_text_arg(body, "body")?;
+            let refs = split_csv_list(media_refs, "--media-refs")?;
+            let link_metadata = match link_metadata.as_deref() {
+                Some(raw) => Some(parse_json_arg(raw, "link metadata")?),
+                None => None,
+            };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: createSocialPostDraft (authoring needs no human decision)".to_string(),
+                        format!(
+                            "draft: site={site} platform={platform} mediaRefs=[{}]",
+                            refs.join(",")
+                        ),
+                        format!(
+                            "body: {} chars; link metadata: {}",
+                            body.chars().count(),
+                            link_metadata.is_some()
+                        ),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "createSocialPostDraft",
+                        "siteUuid": site,
+                        "platform": platform,
+                    }),
+                ));
+            }
+            let draft = tokio.block_on(async {
+                runtime
+                    .social
+                    .create_draft(CreateSocialPostDraftArgs {
+                        site_uuid: site.clone(),
+                        platform: platform.clone(),
+                        body,
+                        media_refs: refs,
+                        link_metadata,
+                    })
+                    .await
+            })?;
+            let payload = serde_json::json!({
+                "draftUuid": draft.draft_uuid,
+                "siteUuid": draft.site_uuid,
+                "platform": draft.platform,
+                "status": draft.status,
+                "revision": draft.revision,
+            });
+            if *json {
+                return Ok(CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS));
+            }
+            let lines = vec![
+                format!(
+                    "draft={:?} status={:?} platform={:?} revision={}",
+                    draft.draft_uuid.clone().unwrap_or_default(),
+                    draft.status.clone().unwrap_or_default(),
+                    draft.platform.clone().unwrap_or_default(),
+                    draft.revision.clone().unwrap_or_default(),
+                ),
+                "(next: wms social freeze --draft <uuid> to bind the exact post hash for review)".to_string(),
+            ];
+            Ok(CommandResult::ok(lines, payload))
+        }
+        SocialCmd::Freeze {
+            draft,
+            expected_draft_revision,
+            apply,
+            json,
+        } => {
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: freezeSocialPostVersion (freezing submits the review request; the decision stays human)".to_string(),
+                        format!("freeze: draft={draft} expectedRevision={expected_draft_revision:?}"),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "freezeSocialPostVersion",
+                        "draftUuid": draft,
+                    }),
+                ));
+            }
+            let (version, replayed) = tokio.block_on(async {
+                runtime
+                    .social
+                    .freeze_draft(FreezeSocialPostVersionArgs {
+                        draft_uuid: draft.clone(),
+                        expected_draft_revision: *expected_draft_revision,
+                    })
+                    .await
+            })?;
+            let payload = serde_json::json!({
+                "versionUuid": version.version_uuid,
+                "draftUuid": version.draft_uuid,
+                "postHash": version.post_hash,
+                "platform": version.platform,
+                "replayed": replayed,
+            });
+            if *json {
+                return Ok(CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS));
+            }
+            let lines = vec![
+                format!(
+                    "version={:?} postHash={:?} replayed={}",
+                    version.version_uuid.clone().unwrap_or_default(),
+                    version.post_hash.clone().unwrap_or_default(),
+                    replayed,
+                ),
+                "(decisions bind this post hash; a later draft edit freezes to a different hash and voids prior authorization)".to_string(),
+            ];
+            Ok(CommandResult::ok(lines, payload))
+        }
+        SocialCmd::Begin {
+            version,
+            post_hash,
+            destination,
+            state_dir,
+            apply,
+            json,
+        } => {
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: beginSocialPublication (engine-gated on the recorded human decision for the exact post hash AND destination)".to_string(),
+                        format!(
+                            "begin: version={version} destination={destination} expectedPostHash={post_hash}"
+                        ),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "beginSocialPublication",
+                        "versionUuid": version,
+                        "destination": destination,
+                    }),
+                ));
+            }
+            let claim = tokio.block_on(async {
+                runtime
+                    .social
+                    .begin_publication(BeginSocialPublicationArgs {
+                        version_uuid: version.clone(),
+                        destination: destination.clone(),
+                        expected_post_hash: post_hash.clone(),
+                    })
+                    .await
+            })?;
+            let publication = &claim.publication;
+            if let (Some(publication_uuid), Some(fence_token)) = (
+                publication.publication_uuid.as_deref(),
+                publication.fence_token.as_deref(),
+            ) {
+                save_fence_token(state_dir, publication_uuid, fence_token)?;
+            }
+            let payload = serde_json::json!({
+                "publicationUuid": publication.publication_uuid,
+                "versionUuid": publication.version_uuid,
+                "destination": publication.destination,
+                "platform": publication.platform,
+                "status": publication.status,
+                "fenceTokenHash": publication.fence_token_hash,
+                "replayed": claim.replayed,
+            });
+            if *json {
+                return Ok(CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS));
+            }
+            let lines = vec![
+                format!(
+                    "publication={:?} status={:?} destination={:?} replayed={}",
+                    publication.publication_uuid.clone().unwrap_or_default(),
+                    publication.status.clone().unwrap_or_default(),
+                    publication.destination.clone().unwrap_or_default(),
+                    claim.replayed,
+                ),
+                format!(
+                    "fence token persisted (never rendered) to {}",
+                    fence_state_path(state_dir).display(),
+                ),
+            ];
+            Ok(CommandResult::ok(lines, payload))
+        }
+        SocialCmd::Observe {
+            publication,
+            fence,
+            state_dir,
+            result,
+            provider_refs,
+            observation,
+            apply,
+            json,
+        } => {
+            if !SOCIAL_RESULTS.contains(&result.as_str()) {
+                return Err(WmsError::InvalidInput(format!(
+                    "result must be one of {SOCIAL_RESULTS:?}; got {result:?}"
+                )));
+            }
+            let refs = split_csv_list(provider_refs, "--provider-refs")?;
+            let observation = parse_json_arg(observation, "observation")?;
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: recordSocialPublicationObservation (result is persisted exactly; unknown parks, never an auto-failure)".to_string(),
+                        format!(
+                            "observe: publication={publication} result={result} providerRefs=[{}]",
+                            refs.join(",")
+                        ),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "recordSocialPublicationObservation",
+                        "publicationUuid": publication,
+                        "result": result,
+                    }),
+                ));
+            }
+            let token = resolve_fence(state_dir, publication, fence)?;
+            let updated = tokio.block_on(async {
+                runtime
+                    .social
+                    .observe(publication, Some(&token), result, refs.clone(), &observation)
+                    .await
+            })?;
+            let mut render = render_social_publication(&updated, *json);
+            if result == "unknown" {
+                // Exit stays 0: the observation recorded; the PARKED
+                // state is handed to the operator for reconciliation.
+                render
+                    .lines
+                    .push(format!(
+                        "parked: publication {publication} is pending_reconciliation; reconcile before any fenced retry",
+                    ));
+            }
+            Ok(render)
+        }
+        SocialCmd::Reconcile {
+            publication,
+            fence,
+            state_dir,
+            finding,
+            provider_refs,
+            evidence,
+            apply,
+            json,
+        } => {
+            if !SOCIAL_FINDINGS.contains(&finding.as_str()) {
+                return Err(WmsError::InvalidInput(format!(
+                    "finding must be one of {SOCIAL_FINDINGS:?}; got {finding:?}"
+                )));
+            }
+            let refs = split_csv_list(provider_refs, "--provider-refs")?;
+            let evidence = match evidence.as_deref() {
+                Some(raw) => Some(parse_json_arg(raw, "evidence")?),
+                None => None,
+            };
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: reconcileSocialPublication (posted resolves; not-found and still-ambiguous STAY pending with the finding recorded)".to_string(),
+                        format!(
+                            "reconcile: publication={publication} finding={finding} providerRefs=[{}]",
+                            refs.join(",")
+                        ),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "reconcileSocialPublication",
+                        "publicationUuid": publication,
+                        "finding": finding,
+                    }),
+                ));
+            }
+            let token = resolve_fence(state_dir, publication, fence)?;
+            let updated = tokio.block_on(async {
+                runtime
+                    .social
+                    .reconcile(publication, Some(&token), finding, refs, evidence)
+                    .await
+            })?;
+            let mut render = render_social_publication(&updated, *json);
+            if updated.status.as_deref() == Some("pending_reconciliation") {
+                render.exit_code = EXIT_PENDING_RECONCILIATION;
+                if let Some(map) = render.payload.as_mut().and_then(Value::as_object_mut) {
+                    map.insert("parked".to_string(), serde_json::json!(true));
+                }
+                render
+                    .lines
+                    .push(format!(
+                        "parked: publication {publication} stays pending_reconciliation ({finding} cannot prove the write landed); exit {}",
+                        render.exit_code,
+                    ));
+            }
+            if *json {
+                return Ok(CommandResult::with_exit(
+                    Vec::new(),
+                    render.payload.unwrap_or(serde_json::json!({})),
+                    render.exit_code,
+                ));
+            }
+            Ok(render)
+        }
+    }
+}

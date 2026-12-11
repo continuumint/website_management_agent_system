@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "operation": "createSocialPostDraft",
+  "request": {
+    "siteUuid": "site-offline-0001",
+    "platform": "linkedin",
+    "body": "Shipped the docs refresh: faster searches, clearer guides.",
+    "mediaRefs": ["asset:site-offline-0001/img/docs-refresh"],
+    "linkMetadata": { "title": "Docs refresh", "url": "https://example.com/docs" }
+  },
+  "data": {
+    "createSocialPostDraft": {
+      "socialPostDraft": {
+        "partitionKey": "part-offline-1",
+        "draftUuid": "sdraft-0001",
+        "siteUuid": "site-offline-0001",
+        "tenantUuid": "tenant-offline-1",
+        "platform": "linkedin",
+        "body": "Shipped the docs refresh: faster searches, clearer guides.",
+        "mediaRefs": ["asset:site-offline-0001/img/docs-refresh"],
+        "linkMetadata": { "title": "Docs refresh", "url": "https://example.com/docs" },
+        "status": "draft",
+        "revision": 1,
+        "createdBy": "agent",
+        "createdAt": "2026-12-10T00:00:00Z"
+      }
+    }
+  }
+}

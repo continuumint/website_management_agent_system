@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "operation": "recordSocialPublicationObservation",
+  "request": {
+    "publicationUuid": "spub-0001",
+    "fenceToken": "fence-plaintext-ships-once-0123456789abcdef",
+    "result": "unknown",
+    "providerRefs": [],
+    "observation": { "unresolved": "response lost after submit" }
+  },
+  "data": {
+    "recordSocialPublicationObservation": {
+      "socialPublication": {
+        "publicationUuid": "spub-0001",
+        "status": "pending_reconciliation",
+        "observationEvidence": { "unresolved": "response lost after submit" },
+        "revision": 1
+      },
+      "replayed": false
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "operation": "socialPublicationsByVersion",
+  "request": { "versionUuid": "sver-0001" },
+  "data": {
+    "socialPublicationsByVersion": {
+      "pageSize": 10,
+      "pageNumber": 0,
+      "total": 2,
+      "socialPublicationList": [
+        { "publicationUuid": "spub-0001", "destination": "linkedin", "status": "posted", "platform": "linkedin" },
+        { "publicationUuid": "spub-0002", "destination": "x", "status": "pending_reconciliation", "platform": "x" }
+      ]
+    }
+  }
+}

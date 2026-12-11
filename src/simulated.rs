@@ -358,6 +358,108 @@ struct SimReleaseStore {
     observation_by_hash: BTreeMap<String, String>,
 }
 
+/// Social state (contract v0.7, E-09) mirrored from the engine.
+#[derive(Debug, Clone)]
+struct SimSocialDraft {
+    draft_uuid: String,
+    site_uuid: String,
+    tenant_uuid: String,
+    platform: String,
+    body: String,
+    media_refs: Vec<String>,
+    link_metadata: Option<Value>,
+    status: String,
+    revision: i64,
+    ordinal: u64,
+}
+
+#[derive(Debug, Clone)]
+struct SimSocialVersion {
+    version_uuid: String,
+    draft_uuid: String,
+    site_uuid: String,
+    platform: String,
+    body: String,
+    media_refs: Vec<String>,
+    link_metadata: Option<Value>,
+    post_hash: String,
+    revision: i64,
+    ordinal: u64,
+}
+
+#[derive(Debug, Clone)]
+struct SimSocialPublication {
+    publication_uuid: String,
+    version_uuid: String,
+    draft_uuid: String,
+    site_uuid: String,
+    destination: String,
+    platform: String,
+    post_hash: String,
+    status: String,
+    outcome: Option<String>,
+    provider_refs: Vec<String>,
+    observation_evidence: Option<Value>,
+    fence_token_hash: String,
+    lease_seconds: i64,
+    reconciliation: Option<Value>,
+    revision: i64,
+    ordinal: u64,
+}
+
+#[derive(Debug, Clone)]
+struct SimSocialAccount {
+    connection_uuid: String,
+    site_uuid: String,
+    platform: String,
+    account_handle: String,
+    credential_ref: String,
+    status: String,
+    revision: i64,
+    ordinal: u64,
+}
+
+/// Social state, at most one claim per (version, destination),
+/// version dedupe per (draft, content hash), and approvals keyed
+/// `(version_uuid, post_hash, destination)` exactly as the engine's
+/// `require_approved_decision` filters them.
+#[derive(Debug, Default)]
+struct SimSocialStore {
+    accounts: BTreeMap<String, SimSocialAccount>,
+    drafts: BTreeMap<String, SimSocialDraft>,
+    versions: BTreeMap<String, SimSocialVersion>,
+    version_by_draft_hash: BTreeMap<String, String>,
+    publications: BTreeMap<String, SimSocialPublication>,
+    publication_by_version_destination: BTreeMap<String, String>,
+    observations: BTreeMap<String, Value>,
+    approvals: BTreeMap<(String, String, String), String>,
+}
+
+/// The engine's `SOCIAL_PLATFORMS` / `PUBLICATION_RESULTS` /
+/// `RECONCILIATION_FINDINGS` spellings.
+pub const SOCIAL_PLATFORMS: [&str; 3] = ["linkedin", "x", "bluesky"];
+pub const SOCIAL_PUBLICATION_RESULTS: [&str; 3] = ["posted", "failed", "unknown"];
+pub const SOCIAL_RECONCILIATION_FINDINGS: [&str; 3] = ["posted", "not-found", "still-ambiguous"];
+/// Engine `SOCIAL_LEASE_SECONDS`.
+pub const SOCIAL_LEASE_SECONDS: i64 = 600;
+
+/// The platform-bound post content hash (engine
+/// `social_post_hash.social_post_hash`): body + media + link
+/// metadata. A later draft edit freezes to a different hash, so prior
+/// authorization (decisions bind the hash) is implicitly void.
+pub fn social_post_hash(
+    platform: &str,
+    body: &str,
+    media_refs: &[String],
+    link_metadata: Option<&Value>,
+) -> String {
+    crate::config::content_hash(&serde_json::json!({
+        "platform": platform,
+        "body": body,
+        "media_refs": media_refs,
+        "link_metadata": link_metadata,
+    }))
+}
 /// Scriptable fault switches for the reconciliation scenarios.
 #[derive(Debug, Clone, Default)]
 pub struct SimFaults {
@@ -400,6 +502,9 @@ pub struct SimulatedEngines {
     /// Improvement/operations state (contract v0.6, E-08) behind the
     /// same single-writer lock discipline as the content store.
     improvement: Mutex<SimImprovementStore>,
+    /// Social state (contract v0.7, E-09) behind the same
+    /// single-writer lock discipline as the content store.
+    social: Mutex<SimSocialStore>,
 }
 
 enum OutcomeWriteError {
@@ -427,6 +532,7 @@ impl SimulatedEngines {
             release: Mutex::new(SimReleaseStore::default()),
             decision_as_person: Mutex::new(false),
             improvement: Mutex::new(SimImprovementStore::default()),
+            social: Mutex::new(SimSocialStore::default()),
             acceptance_as_person: Mutex::new(false),
         }
     }
@@ -1501,9 +1607,10 @@ impl SimulatedEngines {
         }))
     }
 
-    /// `requestContentReview`: pin the subject's content hash; a
-    /// still-pending request over the same subject replays instead of
-    /// duplicating.
+    /// `requestContentReview`: pin the subject's content hash (the
+    /// post hash for a social_post_version); a still-pending request
+    /// over the same subject replays instead of duplicating, so a
+    /// decided subject re-requests per destination.
     fn op_request_content_review(&self, variables: &Value) -> Result<Value, GatewayFailure> {
         let subject_uuid = string_arg(variables, "subjectUuid");
         let subject_type = variables
@@ -1511,7 +1618,7 @@ impl SimulatedEngines {
             .and_then(Value::as_str)
             .unwrap_or("content_version")
             .to_string();
-        if subject_type != "content_version" {
+        if subject_type != "content_version" && subject_type != "social_post_version" {
             return Ok(Self::error_envelope(
                 "requestContentReview",
                 Self::structured_error(
@@ -1520,15 +1627,33 @@ impl SimulatedEngines {
                 ),
             ));
         }
+        // Social subjects resolve in the social store (the same lock
+        // order as the freeze op uses).
+        let social_subject: Option<(String, String)> =
+            if subject_type == "social_post_version" {
+                let social = self.social.lock().expect("social store");
+                social
+                    .versions
+                    .get(&subject_uuid)
+                    .map(|version| (version.site_uuid.clone(), version.post_hash.clone()))
+            } else {
+                None
+            };
         let mut store = self.content.lock().expect("content store");
-        let Some(version) = store.versions.get(&subject_uuid).cloned() else {
-            return Ok(Self::error_envelope(
-                "requestContentReview",
-                Self::structured_error(
-                    "TENANT_SCOPE_INVALID",
-                    "the requested content version does not exist in this tenant partition",
-                ),
-            ));
+        let (site_uuid, subject_hash) = match social_subject {
+            Some(pair) => pair,
+            None => {
+                let Some(version) = store.versions.get(&subject_uuid) else {
+                    return Ok(Self::error_envelope(
+                        "requestContentReview",
+                        Self::structured_error(
+                            "TENANT_SCOPE_INVALID",
+                            "the requested version does not exist in this tenant partition",
+                        ),
+                    ));
+                };
+                (version.site_uuid.clone(), version.content_hash.clone())
+            }
         };
         if let Some(existing) = store.pending_request_by_subject.get(&subject_uuid).cloned() {
             let request = store.requests.get(&existing).expect("indexed request");
@@ -1543,10 +1668,10 @@ impl SimulatedEngines {
         }
         let request = SimDecisionRequest {
             request_uuid: format!("req-{:016x}", self.tick()),
-            site_uuid: version.site_uuid.clone(),
+            site_uuid,
             subject_type,
             subject_uuid: subject_uuid.clone(),
-            subject_hash: version.content_hash.clone(),
+            subject_hash,
             request_type: variables
                 .get("requestType")
                 .and_then(Value::as_str)
@@ -1671,7 +1796,28 @@ impl SimulatedEngines {
         let subject_key = format!("{}#{}", request.subject_type, request.subject_hash);
         let decision_request_value = Self::decision_request_value(request);
         request.revision += 1;
+        // Social binding mirror: an approve/reject decision for a
+        // social_post_version subject also lands at
+        // `(version_uuid, post_hash, destination)` exactly as the
+        // engine's `require_approved_decision` filter needs. A
+        // decision recorded without a destination can never match a
+        // begin (destinations are non-empty), mirroring the engine.
+        let social_binding = (request.subject_type == "social_post_version").then(|| {
+            (
+                request.subject_uuid.clone(),
+                request.subject_hash.clone(),
+                Self::opt_string_arg(variables, "destination").unwrap_or_default(),
+            )
+        });
         store.approval_by_subject.insert(subject_key, action.clone());
+        drop(store);
+        if let Some((subject_uuid, subject_hash, destination)) = social_binding {
+            self.social
+                .lock()
+                .expect("social store")
+                .approvals
+                .insert((subject_uuid, subject_hash, destination), action);
+        }
         Ok(serde_json::json!({
             "recordContentDecision": {
                 "decisionRequest": decision_request_value,
@@ -2547,6 +2693,710 @@ impl SimulatedEngines {
         }
     }
 
+    fn social_draft_value(draft: &SimSocialDraft) -> Value {
+        serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "draftUuid": draft.draft_uuid,
+            "siteUuid": draft.site_uuid,
+            "tenantUuid": draft.tenant_uuid,
+            "platform": draft.platform,
+            "body": draft.body,
+            "mediaRefs": draft.media_refs,
+            "linkMetadata": draft.link_metadata,
+            "status": draft.status,
+            "revision": draft.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(draft.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(draft.ordinal),
+        })
+    }
+
+    fn social_version_value(version: &SimSocialVersion) -> Value {
+        serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "versionUuid": version.version_uuid,
+            "draftUuid": version.draft_uuid,
+            "siteUuid": version.site_uuid,
+            "tenantUuid": "tenant-offline-1",
+            "platform": version.platform,
+            "body": version.body,
+            "mediaRefs": version.media_refs,
+            "linkMetadata": version.link_metadata,
+            "postHash": version.post_hash,
+            "revision": version.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(version.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(version.ordinal),
+        })
+    }
+
+    fn social_account_value(account: &SimSocialAccount) -> Value {
+        serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "connectionUuid": account.connection_uuid,
+            "siteUuid": account.site_uuid,
+            "tenantUuid": "tenant-offline-1",
+            "platform": account.platform,
+            "accountHandle": account.account_handle,
+            "credentialRef": account.credential_ref,
+            "status": account.status,
+            "linkedBy": "sim-person",
+            "revision": account.revision,
+            "createdBy": "sim-person",
+            "createdAt": iso_from_ordinal(account.ordinal),
+            "updatedBy": "sim-person",
+            "updatedAt": iso_from_ordinal(account.ordinal),
+        })
+    }
+
+    /// The stored publication row; the plaintext fence token exists
+    /// only in the begin response (engine `begin_publication` ships
+    /// it once and stores just its hash).
+    fn social_publication_value(
+        publication: &SimSocialPublication,
+        fence_token: Option<&str>,
+    ) -> Value {
+        serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "publicationUuid": publication.publication_uuid,
+            "versionUuid": publication.version_uuid,
+            "draftUuid": publication.draft_uuid,
+            "siteUuid": publication.site_uuid,
+            "destination": publication.destination,
+            "platform": publication.platform,
+            "postHash": publication.post_hash,
+            "status": publication.status,
+            "outcome": publication.outcome,
+            "providerRefs": publication.provider_refs,
+            "observationEvidence": publication.observation_evidence,
+            "fenceToken": fence_token,
+            "fenceTokenHash": publication.fence_token_hash,
+            "reconciliation": publication.reconciliation,
+            "leaseSeconds": publication.lease_seconds,
+            "startedBy": "sim-actor",
+            "revision": publication.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(publication.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(publication.ordinal),
+        })
+    }
+    /// A destination names its platform, optionally followed by an
+    /// account handle (`platform` or `platform:handle`; engine
+    /// `social._parse_destination`). The error value is the
+    /// structured payload for `error_envelope`.
+    fn parse_destination(destination: &str) -> Result<(String, Option<String>), Value> {
+        let text = destination.trim();
+        if text.is_empty() {
+            return Err(Self::structured_error(
+                "CONFLICT",
+                "destination is required on a social publication",
+            ));
+        }
+        let (platform, handle) = match text.split_once(':') {
+            Some((platform, handle)) => (
+                platform.trim().to_lowercase(),
+                Some(handle.trim()).map(str::to_string),
+            ),
+            None => (text.to_lowercase(), None),
+        };
+        if !SOCIAL_PLATFORMS.contains(&platform.as_str()) {
+            return Err(Self::structured_error(
+                "CONFLICT",
+                format!("destination platform must be one of {SOCIAL_PLATFORMS:?}; got {platform:?}"),
+            ));
+        }
+        Ok((platform, handle))
+    }
+
+    fn op_create_social_post_draft(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let platform = string_arg(variables, "platform").trim().to_lowercase();
+        if !SOCIAL_PLATFORMS.contains(&platform.as_str()) {
+            return Ok(Self::error_envelope(
+                "createSocialPostDraft",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!("platform must be one of {SOCIAL_PLATFORMS:?}; got {platform:?}"),
+                ),
+            ));
+        }
+        let body = string_arg(variables, "body");
+        if body.trim().is_empty() {
+            return Ok(Self::error_envelope(
+                "createSocialPostDraft",
+                Self::structured_error(
+                    "CONFLICT",
+                    "a social post draft requires a non-empty body",
+                ),
+            ));
+        }
+        let media_refs = Self::opt_string_list(variables, "mediaRefs");
+        let mut store = self.social.lock().expect("social store");
+        let draft = SimSocialDraft {
+            draft_uuid: format!("sdraft-{:016x}", self.tick()),
+            site_uuid: string_arg(variables, "siteUuid"),
+            tenant_uuid: "tenant-offline-1".to_string(),
+            platform,
+            body,
+            media_refs,
+            link_metadata: variables.get("linkMetadata").cloned().filter(|v| !v.is_null()),
+            status: "draft".to_string(),
+            revision: 1,
+            ordinal: self.tick(),
+        };
+        store.drafts.insert(draft.draft_uuid.clone(), draft.clone());
+        Ok(serde_json::json!({
+            "createSocialPostDraft": {
+                "socialPostDraft": Self::social_draft_value(&draft),
+            }
+        }))
+    }
+
+    fn op_freeze_social_post_version(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let draft_uuid = string_arg(variables, "draftUuid");
+        let mut store = self.social.lock().expect("social store");
+        let Some(draft) = store.drafts.get(&draft_uuid).cloned() else {
+            return Ok(Self::error_envelope(
+                "freezeSocialPostVersion",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    format!("social post draft {draft_uuid:?} does not exist in this tenant partition"),
+                ),
+            ));
+        };
+        if let Some(expected) = Self::opt_i64(variables, "expectedDraftRevision") {
+            if expected != draft.revision {
+                return Ok(Self::error_envelope(
+                    "freezeSocialPostVersion",
+                    Self::structured_error(
+                        "STALE_SUBJECT",
+                        format!(
+                            "the draft changed since it was read (expected revision {expected}, found {}); the caller is acting on a stale subject",
+                            draft.revision
+                        ),
+                    ),
+                ));
+            }
+        }
+        if !SOCIAL_PLATFORMS.contains(&draft.platform.as_str()) {
+            return Ok(Self::error_envelope(
+                "freezeSocialPostVersion",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!("draft platform must be one of {SOCIAL_PLATFORMS:?}; got {:?}", draft.platform),
+                ),
+            ));
+        }
+        let post_hash =
+            social_post_hash(&draft.platform, &draft.body, &draft.media_refs, draft.link_metadata.as_ref());
+        let dedupe_key = format!("{}#{}", draft.draft_uuid, post_hash);
+        if let Some(existing_uuid) = store.version_by_draft_hash.get(&dedupe_key).cloned() {
+            let existing = store.versions.get(&existing_uuid).expect("indexed");
+            return Ok(serde_json::json!({
+                "freezeSocialPostVersion": {
+                    "socialPostVersion": Self::social_version_value(existing),
+                    "replayed": true,
+                }
+            }));
+        }
+        let version = SimSocialVersion {
+            version_uuid: format!("sver-{:016x}", self.tick()),
+            draft_uuid: draft.draft_uuid.clone(),
+            site_uuid: draft.site_uuid.clone(),
+            platform: draft.platform.clone(),
+            body: draft.body.clone(),
+            media_refs: draft.media_refs.clone(),
+            link_metadata: draft.link_metadata.clone(),
+            post_hash,
+            revision: 0,
+            ordinal: self.tick(),
+        };
+        store
+            .version_by_draft_hash
+            .insert(dedupe_key, version.version_uuid.clone());
+        store.versions.insert(version.version_uuid.clone(), version.clone());
+        // Freezing submits the pending human review request bound to
+        // the exact post hash (engine `freeze_version`); the agent
+        // never records the decision itself.
+        {
+            let mut content = self.content.lock().expect("content store");
+            let request = SimDecisionRequest {
+                request_uuid: format!("req-{:016x}", self.tick()),
+                site_uuid: draft.site_uuid.clone(),
+                subject_type: "social_post_version".to_string(),
+                subject_uuid: version.version_uuid.clone(),
+                subject_hash: version.post_hash.clone(),
+                request_type: "social_post_review".to_string(),
+                requested_by: "sim-actor".to_string(),
+                status: "pending".to_string(),
+                resolved_decision_uuid: None,
+                revision: 1,
+                ordinal: self.tick(),
+            };
+            content
+                .requests
+                .insert(request.request_uuid.clone(), request.clone());
+            content
+                .pending_request_by_subject
+                .insert(version.version_uuid.clone(), request.request_uuid.clone());
+        }
+        Ok(serde_json::json!({
+            "freezeSocialPostVersion": {
+                "socialPostVersion": Self::social_version_value(&version),
+                "replayed": false,
+            }
+        }))
+    }
+
+    fn op_begin_social_publication(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let version_uuid = string_arg(variables, "versionUuid");
+        let destination_raw = string_arg(variables, "destination");
+        let expected = string_arg(variables, "expectedPostHash");
+        let mut store = self.social.lock().expect("social store");
+        let Some(version) = store.versions.get(&version_uuid).cloned() else {
+            return Ok(Self::error_envelope(
+                "beginSocialPublication",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    format!("social post version {version_uuid:?} does not exist in this tenant partition"),
+                ),
+            ));
+        };
+        if expected != version.post_hash {
+            return Ok(Self::error_envelope(
+                "beginSocialPublication",
+                Self::structured_error(
+                    "STALE_SUBJECT",
+                    "expected_post_hash does not match the frozen post content hash; the caller is acting on a stale subject (a draft edit freezes to a different hash and voids prior authorization)",
+                ),
+            ));
+        }
+        let (platform, handle) = match Self::parse_destination(&destination_raw) {
+            Ok(parsed) => parsed,
+            Err(failure) => {
+                return Ok(Self::error_envelope("beginSocialPublication", failure));
+            }
+        };
+        if platform != version.platform {
+            let connected = handle.as_deref().map_or(false, |account_handle| {
+                store.accounts.values().any(|account| {
+                    account.platform == platform && account.account_handle == account_handle
+                })
+            });
+            if !connected {
+                return Ok(Self::error_envelope(
+                    "beginSocialPublication",
+                    Self::structured_error(
+                        "CONFLICT",
+                        format!(
+                            "destination platform {platform:?} does not match the version platform {:?} and does not name an account connected in this tenant partition",
+                            version.platform
+                        ),
+                    ),
+                ));
+            }
+        }
+        // The gate the agent may assume but never satisfy itself: a
+        // recorded human approve decision matching the exact post
+        // hash AND this destination (engine `require_approved_decision`).
+        if store
+            .approvals
+            .get(&(version_uuid.clone(), version.post_hash.clone(), destination_raw.clone()))
+            .map(String::as_str)
+            != Some("approve")
+        {
+            return Ok(Self::error_envelope(
+                "beginSocialPublication",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "no recorded human decision approves the exact post hash for this destination; request review through requestContentReview (subject_type social_post_version) and decide the pending request through recordContentDecision binding the exact destination",
+                ),
+            ));
+        }
+        // One independent claim per destination (E-SOC-01): a retry
+        // of the same (version, destination) replays; another
+        // destination mints its own row and fence token.
+        let index_key = format!("{}#{}", version_uuid, destination_raw);
+        if let Some(existing_uuid) = store.publication_by_version_destination.get(&index_key).cloned() {
+            let existing = store.publications.get(&existing_uuid).expect("indexed");
+            return Ok(serde_json::json!({
+                "beginSocialPublication": {
+                    "socialPublication": Self::social_publication_value(existing, None),
+                    "replayed": true,
+                }
+            }));
+        }
+        let fence_token = format!("fence-{:016x}{:016x}", self.tick(), self.tick() + 1);
+        let publication = SimSocialPublication {
+            publication_uuid: format!("spub-{:016x}", self.tick()),
+            version_uuid: version.version_uuid.clone(),
+            draft_uuid: version.draft_uuid.clone(),
+            site_uuid: version.site_uuid.clone(),
+            destination: destination_raw.clone(),
+            platform: version.platform.clone(),
+            post_hash: version.post_hash.clone(),
+            status: "running".to_string(),
+            outcome: None,
+            provider_refs: Vec::new(),
+            observation_evidence: None,
+            fence_token_hash: Self::fence_token_hash(&fence_token),
+            lease_seconds: SOCIAL_LEASE_SECONDS,
+            reconciliation: None,
+            revision: 0,
+            ordinal: self.tick(),
+        };
+        store
+            .publication_by_version_destination
+            .insert(index_key, publication.publication_uuid.clone());
+        store
+            .publications
+            .insert(publication.publication_uuid.clone(), publication.clone());
+        Ok(serde_json::json!({
+            "beginSocialPublication": {
+                "socialPublication": Self::social_publication_value(&publication, Some(&fence_token)),
+                "replayed": false,
+            }
+        }))
+    }
+
+    fn op_record_social_observation(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let publication_uuid = string_arg(variables, "publicationUuid");
+        let fence_token = string_arg(variables, "fenceToken");
+        let result = string_arg(variables, "result").trim().to_string();
+        let provider_refs = Self::opt_string_list(variables, "providerRefs");
+        if !SOCIAL_PUBLICATION_RESULTS.contains(&result.as_str()) {
+            return Ok(Self::error_envelope(
+                "recordSocialPublicationObservation",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!("result must be one of {SOCIAL_PUBLICATION_RESULTS:?}; got {result:?}"),
+                ),
+            ));
+        }
+        let observation = variables.get("observation").cloned().unwrap_or(Value::Null);
+        let mut store = self.social.lock().expect("social store");
+        let observation_hash = crate::config::content_hash(&observation);
+        // The engine order at this boundary: require the row, verify
+        // the fence, then replay on an identical observation hash
+        // (before any status transition gate).
+        let Some(publication) = store.publications.get(&publication_uuid) else {
+            return Ok(Self::error_envelope(
+                "recordSocialPublicationObservation",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    format!("social publication {publication_uuid:?} does not exist in this tenant partition"),
+                ),
+            ));
+        };
+        if publication.fence_token_hash != Self::fence_token_hash(&fence_token) {
+            return Ok(Self::error_envelope(
+                "recordSocialPublicationObservation",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "the presented fence token does not match the current publication claim; the caller is not the fenced worker",
+                ),
+            ));
+        }
+        if store
+            .observations
+            .values()
+            .any(|stored| {
+                stored.get("observationHash").and_then(Value::as_str) == Some(observation_hash.as_str())
+            })
+        {
+            return Ok(serde_json::json!({
+                "recordSocialPublicationObservation": {
+                    "socialPublication": Self::social_publication_value(publication, None),
+                    "replayed": true,
+                }
+            }));
+        }
+        let Some(publication) = store.publications.get_mut(&publication_uuid) else {
+            return Ok(Self::error_envelope(
+                "recordSocialPublicationObservation",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    format!("social publication {publication_uuid:?} does not exist in this tenant partition"),
+                ),
+            ));
+        };
+        if publication.status == "posted" || publication.status == "failed" {
+            return Ok(Self::error_envelope(
+                "recordSocialPublicationObservation",
+                Self::structured_error(
+                    "INVALID_TRANSITION",
+                    format!(
+                        "publication {publication_uuid:?} is {}; no further observations attach to a terminal publication",
+                        publication.status
+                    ),
+                ),
+            ));
+        }
+        if publication.status == "pending_reconciliation" {
+            return Ok(Self::error_envelope(
+                "recordSocialPublicationObservation",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!(
+                        "publication {publication_uuid:?} is pending reconciliation; recording another fenced attempt requires the reconciliation path, not a blind retry"
+                    ),
+                ),
+            ));
+        }
+        // posted demands the durable provider ref (the written proof);
+        // unknown parks the publication, it never marks the write
+        // failed (E-SOC-01).
+        if result == "posted" && provider_refs.is_empty() {
+            return Ok(Self::error_envelope(
+                "recordSocialPublicationObservation",
+                Self::structured_error(
+                    "CONFLICT",
+                    "a posted publication verdict requires at least one durable provider reference (the proof it was written)",
+                ),
+            ));
+        }
+        publication.revision += 1;
+        match result.as_str() {
+            "posted" => {
+                publication.status = "posted".to_string();
+                publication.outcome = Some("posted".to_string());
+                publication.provider_refs = {
+                    let merged: std::collections::BTreeSet<String> = publication
+                        .provider_refs
+                        .iter()
+                        .cloned()
+                        .chain(provider_refs.iter().cloned())
+                        .collect();
+                    merged.into_iter().collect()
+                };
+            }
+            "failed" => {
+                publication.status = "failed".to_string();
+                publication.outcome = Some("failed".to_string());
+                publication.observation_evidence = Some(observation.clone());
+            }
+            _ => {
+                // Not a failure: the write's fate is genuinely
+                // unresolved; park with the evidence stored verbatim.
+                publication.status = "pending_reconciliation".to_string();
+                publication.outcome = None;
+                publication.observation_evidence = Some(observation.clone());
+            }
+        }
+        let updated = Self::social_publication_value(publication, None);
+        store.observations.insert(
+            format!("sobs-{:016x}", self.tick()),
+            serde_json::json!({
+                "observationHash": observation_hash,
+                "result": result,
+                "providerRefs": provider_refs,
+            }),
+        );
+        Ok(serde_json::json!({
+            "recordSocialPublicationObservation": {
+                "socialPublication": updated,
+                "replayed": false,
+            }
+        }))
+    }
+
+    fn op_reconcile_social_publication(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let publication_uuid = string_arg(variables, "publicationUuid");
+        let fence_token = string_arg(variables, "fenceToken");
+        let finding = string_arg(variables, "finding").trim().to_string();
+        let provider_refs = Self::opt_string_list(variables, "providerRefs");
+        if !SOCIAL_RECONCILIATION_FINDINGS.contains(&finding.as_str()) {
+            return Ok(Self::error_envelope(
+                "reconcileSocialPublication",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!("finding must be one of {SOCIAL_RECONCILIATION_FINDINGS:?}; got {finding:?}"),
+                ),
+            ));
+        }
+        let evidence = variables.get("evidence").cloned().filter(|value| !value.is_null());
+        let mut store = self.social.lock().expect("social store");
+        let Some(publication) = store.publications.get_mut(&publication_uuid) else {
+            return Ok(Self::error_envelope(
+                "reconcileSocialPublication",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    format!("social publication {publication_uuid:?} does not exist in this tenant partition"),
+                ),
+            ));
+        };
+        if publication.fence_token_hash != Self::fence_token_hash(&fence_token) {
+            return Ok(Self::error_envelope(
+                "reconcileSocialPublication",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "the presented fence token does not match the current publication claim; the caller is not the fenced worker",
+                ),
+            ));
+        }
+        if publication.status != "pending_reconciliation" {
+            return Ok(Self::error_envelope(
+                "reconcileSocialPublication",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!(
+                        "publication {publication_uuid:?} is {}; reconciliation applies to pending_reconciliation publications only",
+                        publication.status
+                    ),
+                ),
+            ));
+        }
+        if finding == "posted" {
+            if provider_refs.is_empty() {
+                return Ok(Self::error_envelope(
+                    "reconcileSocialPublication",
+                    Self::structured_error(
+                        "CONFLICT",
+                        "a posted reconciliation finding requires at least one durable provider reference",
+                    ),
+                ));
+            }
+            publication.status = "posted".to_string();
+            publication.outcome = Some("posted".to_string());
+            publication.provider_refs = {
+                let merged: std::collections::BTreeSet<String> = publication
+                    .provider_refs
+                    .iter()
+                    .cloned()
+                    .chain(provider_refs.iter().cloned())
+                    .collect();
+                merged.into_iter().collect()
+            };
+            publication.reconciliation = Some(serde_json::json!({
+                "finding": finding,
+                "providerRefs": provider_refs,
+                "evidence": evidence,
+                "reconciledBy": "sim-actor",
+                "complete": true,
+            }));
+        } else {
+            // not-found cannot prove absence, and still-ambiguous is
+            // ambiguity: record the finding as evidence and KEEP the
+            // publication parked (plan §9, never a silent retry).
+            publication.reconciliation = Some(serde_json::json!({
+                "finding": finding,
+                "providerRefs": provider_refs,
+                "evidence": evidence,
+                "reconciledBy": "sim-actor",
+                "complete": false,
+            }));
+        }
+        publication.revision += 1;
+        Ok(serde_json::json!({
+            "reconcileSocialPublication": {
+                "socialPublication": Self::social_publication_value(publication, None),
+            }
+        }))
+    }
+
+    /// Person-only provisioning surface: the twin serves the agent
+    /// runtime, so the engine's first guard (person principal) always
+    /// rejects; the agent surface carries no client method either.
+    fn op_social_link_guard(&self) -> Result<Value, GatewayFailure> {
+        Ok(Self::error_envelope(
+            "linkSocialAccount",
+            Self::structured_error(
+                "FORBIDDEN",
+                "linkSocialAccount is a person-only provisioning surface; agent principals cannot bind social accounts",
+            ),
+        ))
+    }
+
+    fn op_query_social_drafts(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let (limit, page, total, items) = {
+            let store = self.social.lock().expect("social store");
+            let items: Vec<Value> = store
+                .drafts
+                .values()
+                .filter(|draft| site_uuid.as_deref().map_or(true, |s| draft.site_uuid == s))
+                .map(Self::social_draft_value)
+                .collect();
+            Self::paginate(items, Self::opt_i64(variables, "pageNumber"), Self::opt_i64(variables, "limit"))
+        };
+        Ok(serde_json::json!({
+            "socialPostDraftsBySite": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "socialPostDraftList": items,
+            }
+        }))
+    }
+
+    fn op_query_social_versions(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let draft_uuid = string_arg(variables, "draftUuid");
+        let (limit, page, total, items) = {
+            let store = self.social.lock().expect("social store");
+            let items: Vec<Value> = store
+                .versions
+                .values()
+                .filter(|version| version.draft_uuid == draft_uuid)
+                .map(Self::social_version_value)
+                .collect();
+            Self::paginate(items, Self::opt_i64(variables, "pageNumber"), Self::opt_i64(variables, "limit"))
+        };
+        Ok(serde_json::json!({
+            "socialPostVersionsByDraft": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "socialPostVersionList": items,
+            }
+        }))
+    }
+
+    fn op_query_social_publications(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let version_uuid = string_arg(variables, "versionUuid");
+        let (limit, page, total, items) = {
+            let store = self.social.lock().expect("social store");
+            let items: Vec<Value> = store
+                .publications
+                .values()
+                .filter(|publication| publication.version_uuid == version_uuid)
+                .map(|publication| Self::social_publication_value(publication, None))
+                .collect();
+            Self::paginate(items, Self::opt_i64(variables, "pageNumber"), Self::opt_i64(variables, "limit"))
+        };
+        Ok(serde_json::json!({
+            "socialPublicationsByVersion": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "socialPublicationList": items,
+            }
+        }))
+    }
+
+    fn op_query_social_accounts(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let (limit, page, total, items) = {
+            let store = self.social.lock().expect("social store");
+            let items: Vec<Value> = store
+                .accounts
+                .values()
+                .filter(|account| site_uuid.as_deref().map_or(true, |s| account.site_uuid == s))
+                .map(Self::social_account_value)
+                .collect();
+            Self::paginate(items, Self::opt_i64(variables, "pageNumber"), Self::opt_i64(variables, "limit"))
+        };
+        Ok(serde_json::json!({
+            "socialAccountsBySite": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "socialAccountConnectionList": items,
+            }
+        }))
+    }
+
     fn dispatch(&self, operation: &str, variables: &Value) -> Result<Value, GatewayFailure> {
         match operation {
             "createAssistantSession" => self.op_create_assistant_session(variables),
@@ -2586,6 +3436,16 @@ impl SimulatedEngines {
             "enhancementProposalList" => self.op_query_enhancement_proposal_list(variables),
             "githubRepositoryList" => self.op_query_github_repository_list(variables),
             "domainAssignmentList" => self.op_query_domain_assignment_list(variables),
+            "createSocialPostDraft" => self.op_create_social_post_draft(variables),
+            "freezeSocialPostVersion" => self.op_freeze_social_post_version(variables),
+            "beginSocialPublication" => self.op_begin_social_publication(variables),
+            "recordSocialPublicationObservation" => self.op_record_social_observation(variables),
+            "reconcileSocialPublication" => self.op_reconcile_social_publication(variables),
+            "linkSocialAccount" => self.op_social_link_guard(),
+            "socialPostDraftsBySite" => self.op_query_social_drafts(variables),
+            "socialPostVersionsByDraft" => self.op_query_social_versions(variables),
+            "socialPublicationsByVersion" => self.op_query_social_publications(variables),
+            "socialAccountsBySite" => self.op_query_social_accounts(variables),
             other => Err(GatewayFailure::UnsupportedOperation(other.to_string())),
         }
     }
@@ -2611,6 +3471,44 @@ impl SimulatedEngines {
     /// `acceptEnhancementProposal` (offline scenario control mirroring
     /// `record_decisions_personally`; production transports derive the
     /// principal gateway-side).
+    /// Offline stand-in for the person-only `linkSocialAccount`
+    /// surface: scenario control seeds a connection exactly as the
+    /// workbench person would link it, so tests can drive the
+    /// cross-platform destination gate. Seeded rows appear in
+    /// `socialAccountsBySite` like person-recorded ones.
+    pub fn record_social_account_personally(
+        &self,
+        site_uuid: &str,
+        platform: &str,
+        account_handle: &str,
+        credential_ref: &str,
+    ) {
+        let mut store = self.social.lock().expect("social store");
+        let account = SimSocialAccount {
+            connection_uuid: format!("sacc-{:016x}", self.tick()),
+            site_uuid: site_uuid.to_string(),
+            platform: platform.to_string(),
+            account_handle: account_handle.to_string(),
+            credential_ref: credential_ref.to_string(),
+            status: "linked".to_string(),
+            revision: 1,
+            ordinal: self.tick(),
+        };
+        store.accounts.insert(account.connection_uuid.clone(), account);
+    }
+
+    /// Offline stand-in for a workbench-side draft edit: bumping the
+    /// revision and content is what makes the NEXT freeze produce a
+    /// different post hash, voiding prior authorization (decisions
+    /// bind the hash). Production drafts are edited only by persons
+    /// through the engine's draft surface.
+    pub fn edit_social_post_draft_offline(&self, draft_uuid: &str, body: &str) {
+        let mut store = self.social.lock().expect("social store");
+        if let Some(draft) = store.drafts.get_mut(draft_uuid) {
+            draft.body = body.to_string();
+            draft.revision += 1;
+        }
+    }
     pub fn accept_proposals_personally(&self, on: bool) {
         *self
             .acceptance_as_person

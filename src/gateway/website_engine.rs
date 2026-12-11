@@ -1015,7 +1015,298 @@ pub struct CreateEnhancementProposalArgs {
 }
 
 // ---------------------------------------------------------------------------
-// Mutation payloads (frozen shapes).
+// Social surface (contract v0.7, E-09).
+//
+// Agent-allowed authoring and publication-driving ops only.
+// `linkSocialAccount` is a person-only provisioning surface (the
+// engine FORBIDDEN-guards it for agent principals), so no argument
+// struct, payload or client method exists for it here; the agent
+// reads the resulting connections through `socialAccountsBySite`.
+// ---------------------------------------------------------------------------
+
+/// Engine `SocialAccountConnectionType`: a person-recorded platform
+/// binding; `credential_ref` is a reference, never the secret.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SocialAccountConnection {
+    pub partition_key: Option<String>,
+    pub connection_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub tenant_uuid: Option<String>,
+    pub platform: Option<String>,
+    pub account_handle: Option<String>,
+    pub credential_ref: Option<String>,
+    pub mapping_notes: Option<Value>,
+    pub status: Option<String>,
+    pub linked_by: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SocialAccountConnectionList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub social_account_connection_list: Option<Vec<SocialAccountConnection>>,
+}
+
+/// Engine `SocialPostDraftType`: a revisable draft; freezing copies
+/// it into an immutable version.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SocialPostDraft {
+    pub partition_key: Option<String>,
+    pub draft_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub tenant_uuid: Option<String>,
+    pub platform: Option<String>,
+    pub body: Option<String>,
+    pub media_refs: Option<Vec<String>>,
+    pub link_metadata: Option<Value>,
+    pub status: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SocialPostDraftList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub social_post_draft_list: Option<Vec<SocialPostDraft>>,
+}
+
+/// Engine `SocialPostVersionType`: an immutable frozen copy carrying
+/// the platform-bound `post_hash`; decisions bind this hash, so a
+/// later draft edit freezes to a different (unauthorized) hash.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SocialPostVersion {
+    pub partition_key: Option<String>,
+    pub version_uuid: Option<String>,
+    pub draft_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub tenant_uuid: Option<String>,
+    pub platform: Option<String>,
+    pub body: Option<String>,
+    pub media_refs: Option<Vec<String>>,
+    pub link_metadata: Option<Value>,
+    pub post_hash: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SocialPostVersionList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub social_post_version_list: Option<Vec<SocialPostVersion>>,
+}
+
+/// Engine `SocialPublicationType`: one fenced claim per (version,
+/// destination). `fence_token` is present ONLY on the begin response;
+/// the engine stores just its hash.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SocialPublication {
+    pub partition_key: Option<String>,
+    pub publication_uuid: Option<String>,
+    pub version_uuid: Option<String>,
+    pub draft_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub destination: Option<String>,
+    pub platform: Option<String>,
+    pub post_hash: Option<String>,
+    pub status: Option<String>,
+    pub outcome: Option<String>,
+    pub provider_refs: Option<Vec<String>>,
+    pub observation_evidence: Option<Value>,
+    pub fence_token: Option<String>,
+    pub fence_token_hash: Option<String>,
+    pub reconciliation: Option<Value>,
+    pub lease_seconds: Option<i64>,
+    pub lease_expires_at: Option<String>,
+    pub started_by: Option<String>,
+    pub completed_at: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SocialPublicationList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub social_publication_list: Option<Vec<SocialPublication>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SocialPostDraftsBySiteArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SocialPostVersionsByDraftArgs {
+    pub draft_uuid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SocialPublicationsByVersionArgs {
+    pub version_uuid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SocialAccountsBySiteArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// Author one social post draft. The platform is one of the engine's
+/// `SOCIAL_PLATFORMS` (linkedin|x|bluesky, else CONFLICT); media refs
+/// are required by the SDL (may be empty).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSocialPostDraftArgs {
+    pub site_uuid: String,
+    pub platform: String,
+    pub body: String,
+    pub media_refs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_metadata: Option<Value>,
+}
+
+/// Freeze one draft into an immutable version. A stale draft
+/// revision is STALE_SUBJECT; an identical content freeze replays.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreezeSocialPostVersionArgs {
+    pub draft_uuid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_draft_revision: Option<i64>,
+}
+
+/// Begin one fenced publication claim for (version, destination).
+/// The engine requires a recorded human approve decision whose
+/// subject hash equals the exact post hash AND whose destination
+/// equals this destination; the agent never fabricates one.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeginSocialPublicationArgs {
+    pub version_uuid: String,
+    pub destination: String,
+    pub expected_post_hash: String,
+}
+
+/// Record one fenced worker observation. `result` is one of the
+/// engine's `PUBLICATION_RESULTS` (posted|failed|unknown); `unknown`
+/// parks the publication in pending_reconciliation (never a
+/// failure). Posted requires a durable provider ref.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordSocialPublicationObservationArgs {
+    pub publication_uuid: String,
+    /// The plaintext fence token from the begin response; ships once.
+    pub fence_token: String,
+    pub result: String,
+    pub provider_refs: Vec<String>,
+    pub observation: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+}
+
+/// Reconcile one parked publication. `finding` is one of the engine's
+/// `RECONCILIATION_FINDINGS`: posted resolves, not-found and
+/// still-ambiguous record evidence but keep the publication parked
+/// (absence cannot be proven).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconcileSocialPublicationArgs {
+    pub publication_uuid: String,
+    pub fence_token: String,
+    pub finding: String,
+    pub provider_refs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateSocialPostDraftPayload {
+    pub social_post_draft: Option<SocialPostDraft>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FreezeSocialPostVersionPayload {
+    pub social_post_version: Option<SocialPostVersion>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BeginSocialPublicationPayload {
+    pub social_publication: Option<SocialPublication>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecordSocialPublicationObservationPayload {
+    pub social_publication: Option<SocialPublication>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconcileSocialPublicationPayload {
+    pub social_publication: Option<SocialPublication>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+// Mutation payloads for the v0.6 improvement/operations surface (frozen shapes).
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1407,6 +1698,63 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             "query DomainAssignmentList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
             " domainAssignmentList(siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
             " { pageSize pageNumber total domainAssignmentList { partitionKey assignmentUuid siteUuid domain provider mappingNotes duplicateWindowHours status revision } }",
+            "}"
+        ),
+        // Social surface (contract v0.7, E-09): agent-allowed ops
+        // only; `linkSocialAccount` stays person-only and has no
+        // document here.
+        ("createSocialPostDraft", "CreateSocialPostDraft") => concat!(
+            "mutation CreateSocialPostDraft($siteUuid: String!, $platform: String!, $body: String!, $mediaRefs: [String]!, $linkMetadata: JSONString) {",
+            " createSocialPostDraft(siteUuid: $siteUuid, platform: $platform, body: $body, mediaRefs: $mediaRefs, linkMetadata: $linkMetadata)",
+            " { socialPostDraft { partitionKey draftUuid siteUuid tenantUuid platform body mediaRefs linkMetadata status revision } error { code message } }",
+            "}"
+        ),
+        ("freezeSocialPostVersion", "FreezeSocialPostVersion") => concat!(
+            "mutation FreezeSocialPostVersion($draftUuid: ID!, $expectedDraftRevision: Int) {",
+            " freezeSocialPostVersion(draftUuid: $draftUuid, expectedDraftRevision: $expectedDraftRevision)",
+            " { socialPostVersion { partitionKey versionUuid draftUuid siteUuid platform body mediaRefs linkMetadata postHash revision } replayed error { code message } }",
+            "}"
+        ),
+        ("beginSocialPublication", "BeginSocialPublication") => concat!(
+            "mutation BeginSocialPublication($versionUuid: ID!, $destination: String!, $expectedPostHash: String!) {",
+            " beginSocialPublication(versionUuid: $versionUuid, destination: $destination, expectedPostHash: $expectedPostHash)",
+            " { socialPublication { partitionKey publicationUuid versionUuid destination platform postHash status fenceTokenHash leaseSeconds } replayed error { code message } }",
+            "}"
+        ),
+        ("recordSocialPublicationObservation", "RecordSocialPublicationObservation") => concat!(
+            "mutation RecordSocialPublicationObservation($publicationUuid: ID!, $fenceToken: String!, $result: String!, $providerRefs: [String]!, $observation: JSONString!, $signature: String) {",
+            " recordSocialPublicationObservation(publicationUuid: $publicationUuid, fenceToken: $fenceToken, result: $result, providerRefs: $providerRefs, observation: $observation, signature: $signature)",
+            " { socialPublication { partitionKey publicationUuid status outcome providerRefs observationEvidence fenceTokenHash revision } replayed error { code message } }",
+            "}"
+        ),
+        ("reconcileSocialPublication", "ReconcileSocialPublication") => concat!(
+            "mutation ReconcileSocialPublication($publicationUuid: ID!, $fenceToken: String!, $finding: String!, $providerRefs: [String]!, $evidence: JSONString) {",
+            " reconcileSocialPublication(publicationUuid: $publicationUuid, fenceToken: $fenceToken, finding: $finding, providerRefs: $providerRefs, evidence: $evidence)",
+            " { socialPublication { partitionKey publicationUuid status outcome providerRefs reconciliation revision } error { code message } }",
+            "}"
+        ),
+        ("socialPostDraftsBySite", "SocialPostDraftList") => concat!(
+            "query SocialPostDraftList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
+            " socialPostDraftsBySite(siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total socialPostDraftList { partitionKey draftUuid siteUuid platform body mediaRefs status revision } }",
+            "}"
+        ),
+        ("socialPostVersionsByDraft", "SocialPostVersionList") => concat!(
+            "query SocialPostVersionList($draftUuid: ID!, $pageNumber: Int, $limit: Int) {",
+            " socialPostVersionsByDraft(draftUuid: $draftUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total socialPostVersionList { partitionKey versionUuid draftUuid platform body postHash revision } }",
+            "}"
+        ),
+        ("socialPublicationsByVersion", "SocialPublicationList") => concat!(
+            "query SocialPublicationList($versionUuid: ID!, $pageNumber: Int, $limit: Int) {",
+            " socialPublicationsByVersion(versionUuid: $versionUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total socialPublicationList { partitionKey publicationUuid versionUuid destination platform status outcome providerRefs fenceTokenHash reconciliation } }",
+            "}"
+        ),
+        ("socialAccountsBySite", "SocialAccountConnectionList") => concat!(
+            "query SocialAccountConnectionList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
+            " socialAccountsBySite(siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total socialAccountConnectionList { partitionKey connectionUuid siteUuid platform accountHandle credentialRef status linkedBy revision } }",
             "}"
         ),
         _ => return None,
@@ -2015,6 +2363,140 @@ impl WebsiteEngineClient {
             .await
     }
 
+    pub async fn social_post_drafts_by_site(
+        &self,
+        args: SocialPostDraftsBySiteArgs,
+    ) -> Result<SocialPostDraftList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<SocialPostDraftList>("socialPostDraftsBySite", "SocialPostDraftList", variables)
+            .await
+    }
+
+    pub async fn social_post_versions_by_draft(
+        &self,
+        args: SocialPostVersionsByDraftArgs,
+    ) -> Result<SocialPostVersionList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<SocialPostVersionList>("socialPostVersionsByDraft", "SocialPostVersionList", variables)
+            .await
+    }
+
+    pub async fn social_publications_by_version(
+        &self,
+        args: SocialPublicationsByVersionArgs,
+    ) -> Result<SocialPublicationList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<SocialPublicationList>("socialPublicationsByVersion", "SocialPublicationList", variables)
+            .await
+    }
+
+    pub async fn social_accounts_by_site(
+        &self,
+        args: SocialAccountsBySiteArgs,
+    ) -> Result<SocialAccountConnectionList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<SocialAccountConnectionList>("socialAccountsBySite", "SocialAccountConnectionList", variables)
+            .await
+    }
+
+    /// Agent-allowed: authoring a draft never needs a human decision.
+    pub async fn create_social_post_draft(
+        &self,
+        args: CreateSocialPostDraftArgs,
+    ) -> Result<Option<SocialPostDraft>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<CreateSocialPostDraftPayload>("createSocialPostDraft", "CreateSocialPostDraft", variables)
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok(payload.social_post_draft),
+        }
+    }
+
+    /// Agent-allowed: freezing is authorship; the review request it
+    /// submits is what routes the human decision.
+    pub async fn freeze_social_post_version(
+        &self,
+        args: FreezeSocialPostVersionArgs,
+    ) -> Result<(Option<SocialPostVersion>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<FreezeSocialPostVersionPayload>("freezeSocialPostVersion", "FreezeSocialPostVersion", variables)
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.social_post_version, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    /// Agent-allowed: the begin gate is the engine-side decision
+    /// check; the agent may assume a covered decision exists when
+    /// begin succeeds and NEVER fabricates one.
+    pub async fn begin_social_publication(
+        &self,
+        args: BeginSocialPublicationArgs,
+    ) -> Result<(Option<SocialPublication>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<BeginSocialPublicationPayload>("beginSocialPublication", "BeginSocialPublication", variables)
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.social_publication, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    /// Agent-allowed: the fenced worker records what it observed;
+    /// `unknown` parks, it never auto-fails.
+    pub async fn record_social_publication_observation(
+        &self,
+        args: RecordSocialPublicationObservationArgs,
+    ) -> Result<(Option<SocialPublication>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<RecordSocialPublicationObservationPayload>(
+                "recordSocialPublicationObservation",
+                "RecordSocialPublicationObservation",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.social_publication, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    /// Agent-allowed: reconciliation is separate fenced work; a
+    /// not-found finding keeps the publication parked.
+    pub async fn reconcile_social_publication(
+        &self,
+        args: ReconcileSocialPublicationArgs,
+    ) -> Result<Option<SocialPublication>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<ReconcileSocialPublicationPayload>(
+                "reconcileSocialPublication",
+                "ReconcileSocialPublication",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok(payload.social_publication),
+        }
+    }
+
+    // `linkSocialAccount` is intentionally NOT exposed as a client
+    // method: binding a social account is a person-only provisioning
+    // surface. The engine rejects agent principals with FORBIDDEN, so
+    // the agent surface carries no link argument struct, payload, or
+    // method; the agent reads person-recorded connections through
+    // `socialAccountsBySite` instead.
     // `acceptEnhancementProposal` is intentionally NOT exposed as a
     // client method: accepting a proposal is a human decision. The
     // engine puts `acceptEnhancementProposal` in

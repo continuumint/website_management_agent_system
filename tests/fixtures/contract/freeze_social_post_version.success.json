@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "operation": "freezeSocialPostVersion",
+  "request": { "draftUuid": "sdraft-0001", "expectedDraftRevision": 1 },
+  "data": {
+    "freezeSocialPostVersion": {
+      "socialPostVersion": {
+        "partitionKey": "part-offline-1",
+        "versionUuid": "sver-0001",
+        "draftUuid": "sdraft-0001",
+        "siteUuid": "site-offline-0001",
+        "tenantUuid": "tenant-offline-1",
+        "platform": "linkedin",
+        "body": "Shipped the docs refresh: faster searches, clearer guides.",
+        "mediaRefs": ["asset:site-offline-0001/img/docs-refresh"],
+        "postHash": "b0457401example",
+        "revision": 0,
+        "createdBy": "agent",
+        "createdAt": "2026-12-10T00:00:00Z"
+      },
+      "replayed": false
+    }
+  }
+}

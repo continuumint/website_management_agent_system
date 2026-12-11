@@ -1,10 +1,10 @@
 # Pinned contract artifact: engine-side GraphQL schema snapshot (contract check).
-# Pinned at engine commit e71d4df (contract v0.6); SHA256 of the snapshot body below: 0b6f69b8b4675902bf204589c04cf986dc99f3dbc1b2a0b2d8a6a8ad719f6857.
+# Pinned at engine commit b88d40db (contract v0.7); SHA256 of the snapshot body below: b045740117bdbe8aba8fd296cb8bd4ef513dce539405876138c6b22313427fcc.
+# Prior pin: engine commit e71d4df (contract v0.6); SHA256 0b6f69b8b4675902bf204589c04cf986dc99f3dbc1b2a0b2d8a6a8ad719f6857.
 # Prior pin: engine commit df26a580 (contract v0.4); SHA256 ea9bd0baabc4b7bd70e1eee4838e48fbc6a346fe29e928d53c81185f11513951.
 # Prior pin: engine commit a2cc5361 (contract v0.3); SHA256 20fdc02e52d6976cb7089894092830dd960bd877060ba759eebb846c8691fdf5.
 # Prior pin: engine commit 11206a95 (contract v0.2); SHA256 216015030e9f5f3e3917536517dd33210c67e8a8e8180d85d7251cfda545ff64.
 # Prior pin: engine commit b325cc40 (contract v0.2); SHA256 d7e2d7045647889568a210b47175ec9d3c9e6f1c26ab02516e7d9b4b14be2c8c.
-# Prior pin: engine commit 86907898; SHA256 ce5c3729811543614cc67aee36bdee01b02bb3106857e4956e92dac874934c7c.
 # Do not edit: re-copy from website_management_engine/schema_snapshot.graphql at the pinned commit.
 # website_management_engine GraphQL schema snapshot (S0-2)
 # Frozen phase 0-1 contract surface:
@@ -610,6 +610,114 @@ type DomainAssignmentListType {
   domainAssignmentList: [DomainAssignmentType]
 }
 
+type SocialAccountConnectionType {
+  partitionKey: String
+  connectionUuid: String
+  siteUuid: String
+  tenantUuid: String
+  platform: String
+  accountHandle: String
+  credentialRef: String
+  mappingNotes: JSONString
+  status: String
+  linkedBy: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type SocialAccountConnectionListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  socialAccountConnectionList: [SocialAccountConnectionType]
+}
+
+type SocialPostDraftType {
+  partitionKey: String
+  draftUuid: String
+  siteUuid: String
+  tenantUuid: String
+  platform: String
+  body: String
+  mediaRefs: [String]
+  linkMetadata: JSONString
+  status: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type SocialPostDraftListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  socialPostDraftList: [SocialPostDraftType]
+}
+
+type SocialPostVersionType {
+  partitionKey: String
+  versionUuid: String
+  draftUuid: String
+  siteUuid: String
+  tenantUuid: String
+  platform: String
+  body: String
+  mediaRefs: [String]
+  linkMetadata: JSONString
+  postHash: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type SocialPostVersionListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  socialPostVersionList: [SocialPostVersionType]
+}
+
+type SocialPublicationType {
+  partitionKey: String
+  publicationUuid: String
+  versionUuid: String
+  draftUuid: String
+  siteUuid: String
+  destination: String
+  platform: String
+  postHash: String
+  status: String
+  outcome: String
+  providerRefs: [String]
+  observationEvidence: JSONString
+  fenceToken: String
+  fenceTokenHash: String
+  reconciliation: JSONString
+  leaseSeconds: Int
+  leaseExpiresAt: DateTime
+  startedBy: String
+  completedAt: DateTime
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type SocialPublicationListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  socialPublicationList: [SocialPublicationType]
+}
+
 type Query {
   ping: String
   siteReadiness(siteId: ID!): SiteReadinessType
@@ -637,6 +745,10 @@ type Query {
   enhancementProposalList(siteUuid: String, status: String, pageNumber: Int, limit: Int): EnhancementProposalListType
   githubRepositoryList(siteUuid: String, pageNumber: Int, limit: Int): GithubRepositoryListType
   domainAssignmentList(siteUuid: String, pageNumber: Int, limit: Int): DomainAssignmentListType
+  socialPostDraftsBySite(siteUuid: String, pageNumber: Int, limit: Int): SocialPostDraftListType
+  socialPostVersionsByDraft(draftUuid: ID!, pageNumber: Int, limit: Int): SocialPostVersionListType
+  socialPublicationsByVersion(versionUuid: ID!, pageNumber: Int, limit: Int): SocialPublicationListType
+  socialAccountsBySite(siteUuid: String, pageNumber: Int, limit: Int): SocialAccountConnectionListType
 }
 
 type Mutations {
@@ -669,6 +781,12 @@ type Mutations {
   acceptEnhancementProposal(approvedBy: String, expectedRevision: Int, proposalUuid: ID!): AcceptEnhancementProposal
   linkGithubRepository(duplicateWindowHours: Int, mappingNotes: JSONString, repoName: String!, repoOwner: String!, siteUuid: String!): LinkGithubRepository
   assignDomain(domain: String!, duplicateWindowHours: Int, mappingNotes: JSONString, provider: String!, siteUuid: String!): AssignDomain
+  linkSocialAccount(accountHandle: String!, credentialRef: String!, duplicateWindowHours: Int, mappingNotes: JSONString, platform: String!, siteUuid: String!): LinkSocialAccount
+  createSocialPostDraft(body: String!, linkMetadata: JSONString, mediaRefs: [String]!, platform: String!, siteUuid: String!): CreateSocialPostDraft
+  freezeSocialPostVersion(draftUuid: ID!, expectedDraftRevision: Int): FreezeSocialPostVersion
+  beginSocialPublication(destination: String!, expectedPostHash: String!, versionUuid: ID!): BeginSocialPublication
+  recordSocialPublicationObservation(fenceToken: String!, observation: JSONString!, providerRefs: [String]!, publicationUuid: ID!, result: String!, signature: String): RecordSocialPublicationObservation
+  reconcileSocialPublication(evidence: JSONString, fenceToken: String!, finding: String!, providerRefs: [String]!, publicationUuid: ID!): ReconcileSocialPublication
 }
 
 type CreateTenant {
@@ -914,5 +1032,39 @@ type LinkGithubRepository {
 type AssignDomain {
   domainAssignment: DomainAssignmentType
   replayed: Boolean
+  error: EngineErrorType
+}
+
+type LinkSocialAccount {
+  socialAccountConnection: SocialAccountConnectionType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type CreateSocialPostDraft {
+  socialPostDraft: SocialPostDraftType
+  error: EngineErrorType
+}
+
+type FreezeSocialPostVersion {
+  socialPostVersion: SocialPostVersionType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type BeginSocialPublication {
+  socialPublication: SocialPublicationType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type RecordSocialPublicationObservation {
+  socialPublication: SocialPublicationType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type ReconcileSocialPublication {
+  socialPublication: SocialPublicationType
   error: EngineErrorType
 }

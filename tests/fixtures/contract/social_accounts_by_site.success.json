@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "operation": "socialAccountsBySite",
+  "request": { "siteUuid": "site-offline-0001" },
+  "data": {
+    "socialAccountsBySite": {
+      "pageSize": 10,
+      "pageNumber": 0,
+      "total": 1,
+      "socialAccountConnectionList": [
+        {
+          "connectionUuid": "sacc-0001",
+          "siteUuid": "site-offline-0001",
+          "platform": "linkedin",
+          "accountHandle": "site-team",
+          "credentialRef": "vault:ref:linkedin-site-team",
+          "status": "linked",
+          "linkedBy": "person"
+        }
+      ]
+    }
+  }
+}

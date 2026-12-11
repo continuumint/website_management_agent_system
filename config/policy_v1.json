@@ -57,23 +57,28 @@
         "appendProviderDeployment",
         "assignDomain",
         "beginDeployRun",
+        "beginSocialPublication",
         "completeDeployRun",
         "createAssistantSession",
         "createContentInsight",
         "createContentVersion",
         "createEnhancementProposal",
         "createSite",
+        "createSocialPostDraft",
         "createTenant",
         "expireAssistantSession",
         "freezeReleaseManifest",
+        "freezeSocialPostVersion",
         "importShadowContent",
         "linkGithubRepository",
         "prepareLeadHandoff",
         "putAssistantConfigVersion",
         "putContentDraft",
         "reconcileLeadHandoff",
+        "reconcileSocialPublication",
         "recordGeoObservation",
         "recordLeadHandoffOutcome",
+        "recordSocialPublicationObservation",
         "renewDeployLease",
         "requestContentReview"
       ],
@@ -98,6 +103,10 @@
         "releaseManifestList",
         "site",
         "siteList",
+        "socialAccountsBySite",
+        "socialPostDraftsBySite",
+        "socialPostVersionsByDraft",
+        "socialPublicationsByVersion",
         "stateTransitionsBySubject"
       ]
     },
@@ -109,5 +118,5 @@
     },
     "policyVersion": 1
   },
-  "sha256": "e6cf23d862323a2814ca1ea85185d62f5c8a97107e5228e3314a28ce63d8a946"
+  "sha256": "35b3f49f0862305efaaa933542f8785d4acd8d7b415a9c140ae5c034f11124ba"
 }

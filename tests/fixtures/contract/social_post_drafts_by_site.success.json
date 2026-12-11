@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "operation": "socialPostDraftsBySite",
+  "request": { "siteUuid": "site-offline-0001", "pageNumber": 0, "limit": 10 },
+  "data": {
+    "socialPostDraftsBySite": {
+      "pageSize": 10,
+      "pageNumber": 0,
+      "total": 1,
+      "socialPostDraftList": [
+        {
+          "draftUuid": "sdraft-0001",
+          "siteUuid": "site-offline-0001",
+          "platform": "linkedin",
+          "status": "draft",
+          "revision": 1
+        }
+      ]
+    }
+  }
+}

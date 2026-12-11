@@ -9,4 +9,5 @@ pub mod exit_codes;
 pub mod gateway;
 pub mod marketing;
 pub mod performance;
+pub mod social;
 pub mod simulated;

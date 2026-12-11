@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "operation": "recordSocialPublicationObservation",
+  "request": {
+    "publicationUuid": "spub-0001",
+    "fenceToken": "fence-plaintext-ships-once-0123456789abcdef",
+    "result": "posted",
+    "providerRefs": ["provider:linkedin:urn:li:share:0001"],
+    "observation": { "provider": "external", "postedAt": "2026-12-10T00:05:00Z" }
+  },
+  "data": {
+    "recordSocialPublicationObservation": {
+      "socialPublication": {
+        "publicationUuid": "spub-0001",
+        "status": "posted",
+        "outcome": "posted",
+        "providerRefs": ["provider:linkedin:urn:li:share:0001"],
+        "revision": 1
+      },
+      "replayed": false
+    }
+  }
+}

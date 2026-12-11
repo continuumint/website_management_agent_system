@@ -3,7 +3,7 @@
 //! The client must not hand-mirror the engine's GraphQL surface. This
 //! module parses the pinned schema snapshot (`tests/fixtures/
 //! engine_schema_snapshot.graphql`, byte-verified against the engine
-//! snapshot at commit `e71d4df` (contract v0.6) and mechanically proves:
+//! snapshot at commit `b88d40db` (contract v0.7) and mechanically proves:
 //! - the pinned artifact's pin header and body SHA256,
 //! - the contract v0.2 readiness addition: the `siteReadiness` query,
 //!   its exact variable argument, and the `SiteReadinessType` field set.
@@ -23,27 +23,32 @@ use graphql_parser::schema::{parse_schema, Definition, Document, Type, TypeDefin
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 const PIN_HEADER_LINES: usize = 8;
-const ENGINE_COMMIT: &str = "e71d4df";
+const ENGINE_COMMIT: &str = "b88d40db";
 /// SHA256 prefix of the unpinned engine snapshot body (frozen contract).
-const SNAPSHOT_SHA256_PREFIX: &str = "0b6f69b8b4675902";
+const SNAPSHOT_SHA256_PREFIX: &str = "b045740117bdbe8a";
 /// Full SHA256 of the pinned body for the byte-strict integrity check.
-const SNAPSHOT_SHA256: &str = "0b6f69b8b4675902bf204589c04cf986dc99f3dbc1b2a0b2d8a6a8ad719f6857";
+const SNAPSHOT_SHA256: &str = "b045740117bdbe8aba8fd296cb8bd4ef513dce539405876138c6b22313427fcc";
 
-/// The frozen operation surface: twenty-five mutations plus the
-/// fourteen contract queries (contract v0.6 extends the v0.4 surface
-/// additively with the improvement/operations ops).
-const FROZEN_MUTATIONS: [&str; 25] = [
+/// The frozen operation surface: eighteen mutations (v0.7) plus the eighteen
+/// contract queries (contract v0.7 extends the v0.6 surface
+/// additively with the social ops).
+const FROZEN_MUTATIONS: [&str; 31] = [
     "appendProviderDeployment",
     "beginDeployRun",
+    "beginSocialPublication",
     "completeDeployRun",
     "createTenant",
     "createSite",
+    "createSocialPostDraft",
     "putAssistantConfigVersion",
     "activateAssistantConfig",
     "createAssistantSession",
     "expireAssistantSession",
+    "freezeSocialPostVersion",
     "prepareLeadHandoff",
     "recordLeadHandoffOutcome",
+    "recordSocialPublicationObservation",
+    "reconcileSocialPublication",
     "reconcileLeadHandoff",
     "putContentDraft",
     "createContentVersion",
@@ -56,16 +61,21 @@ const FROZEN_MUTATIONS: [&str; 25] = [
     "createContentInsight",
     "createEnhancementProposal",
     "acceptEnhancementProposal",
+    "linkSocialAccount",
     "linkGithubRepository",
     "assignDomain",
 ];
-const FROZEN_QUERIES: [&str; 14] = [
+const FROZEN_QUERIES: [&str; 18] = [
     "deployRunsByManifest",
     "leadHandoff",
     "contentDocument",
     "contentDocumentList",
     "contentDocumentVersionsByDocument",
     "decisionRequestList",
+    "socialAccountsBySite",
+    "socialPostDraftsBySite",
+    "socialPostVersionsByDraft",
+    "socialPublicationsByVersion",
     "releaseItemsByManifest",
     "releaseManifest",
     "releaseManifestList",
@@ -1074,6 +1084,15 @@ fn agent_documents_only_cover_the_allowed_operations() {
         ("enhancementProposalList", "EnhancementProposalList"),
         ("githubRepositoryList", "GithubRepositoryList"),
         ("domainAssignmentList", "DomainAssignmentList"),
+        ("createSocialPostDraft", "CreateSocialPostDraft"),
+        ("freezeSocialPostVersion", "FreezeSocialPostVersion"),
+        ("beginSocialPublication", "BeginSocialPublication"),
+        ("recordSocialPublicationObservation", "RecordSocialPublicationObservation"),
+        ("reconcileSocialPublication", "ReconcileSocialPublication"),
+        ("socialPostDraftsBySite", "SocialPostDraftList"),
+        ("socialPostVersionsByDraft", "SocialPostVersionList"),
+        ("socialPublicationsByVersion", "SocialPublicationList"),
+        ("socialAccountsBySite", "SocialAccountConnectionList"),
     ] {
         assert!(
             wms::gateway::website_engine::graphql_document(operation, field).is_ok(),
@@ -1082,12 +1101,124 @@ fn agent_documents_only_cover_the_allowed_operations() {
     }
     for (operation, field) in [
         ("acceptEnhancementProposal", "AcceptEnhancementProposal"),
+        ("linkSocialAccount", "LinkSocialAccount"),
         ("linkGithubRepository", "LinkGithubRepository"),
         ("assignDomain", "AssignDomain"),
     ] {
         assert!(
             wms::gateway::website_engine::graphql_document(operation, field).is_err(),
             "agent client must NOT resolve a document for {operation}"
+        );
+    }
+}
+
+/// The contract v0.7 social addition, pinned argument shapes and
+/// return classes, plus the payload field sets the client parses.
+#[test]
+fn social_surface_is_pinned_to_the_sdl() {
+    let sdl = parse_pinned();
+
+    // beginSocialPublication: engine-gated on the recorded human
+    // decision; its arguments pin the (hash, destination) binding.
+    let args = sdl
+        .field_args(MUTATION_ROOT, "beginSocialPublication")
+        .unwrap_or_else(|| panic!("pinned SDL: beginSocialPublication missing"));
+    let expected: &[(&str, &str)] = &[
+        ("versionUuid", "ID!"),
+        ("destination", "String!"),
+        ("expectedPostHash", "String!"),
+    ];
+    let got: Vec<(&String, &String)> = args.iter().map(|(n, t)| (n, t)).collect();
+    assert_eq!(
+        got.len(),
+        expected.len(),
+        "pinned SDL: beginSocialPublication argument surface drifted"
+    );
+    for (name, ty) in expected {
+        assert!(
+            args.iter().any(|(n, t)| n == name && t == ty),
+            "pinned SDL: beginSocialPublication argument {name}:{ty} drifted"
+        );
+    }
+
+    // The four new reads exist with their list envelopes.
+    for (query, name) in [
+        ("socialPostDraftsBySite", "SocialPostDraftListType"),
+        ("socialPostVersionsByDraft", "SocialPostVersionListType"),
+        ("socialPublicationsByVersion", "SocialPublicationListType"),
+        ("socialAccountsBySite", "SocialAccountConnectionListType"),
+    ] {
+        assert_eq!(
+            sdl.field_return(QUERY_ROOT, query).as_deref(),
+            Some(name),
+            "pinned SDL: {query} return class drifted"
+        );
+    }
+
+    // Payload classes the client depends on, in pinned field sets.
+    let payloads = [
+        (
+            "CreateSocialPostDraft",
+            ["socialPostDraft", "error"].as_slice(),
+        ),
+        (
+            "FreezeSocialPostVersion",
+            ["socialPostVersion", "replayed", "error"].as_slice(),
+        ),
+        (
+            "BeginSocialPublication",
+            ["socialPublication", "replayed", "error"].as_slice(),
+        ),
+        (
+            "RecordSocialPublicationObservation",
+            ["socialPublication", "replayed", "error"].as_slice(),
+        ),
+        (
+            "ReconcileSocialPublication",
+            ["socialPublication", "error"].as_slice(),
+        ),
+        (
+            "LinkSocialAccount",
+            ["socialAccountConnection", "replayed", "error"].as_slice(),
+        ),
+    ];
+    for (class, fields) in payloads {
+        let object = sdl
+            .objects
+            .get(class)
+            .unwrap_or_else(|| panic!("pinned SDL: {class} missing"));
+        for field in fields {
+            assert!(
+                object.iter().any(|(name, _)| name == field),
+                "pinned SDL: {class} lost its {field} field"
+            );
+        }
+    }
+}
+
+/// Skill coverage limits: the three social skills exist and the agent
+/// docs never describe `linkSocialAccount` as callable (person-only
+/// provisioning; the engine FORBIDDEN-guards agents there).
+#[test]
+fn social_skills_exist_and_never_advertise_linking() {
+    let skills_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".agents/skills");
+    let skills = ["social-draft", "social-preflight", "social-reconcile"];
+    let mut texts = Vec::new();
+    for skill in skills {
+        let path = skills_dir.join(skill).join("SKILL.md");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("skill {skill}: SKILL.md unreadable: {error}"));
+        assert!(!text.is_empty(), "skill {skill}: SKILL.md empty");
+        texts.push(text);
+    }
+    for text in &texts {
+        assert!(
+            !text.contains("linkSocialAccount"),
+            "agent skill prose must not advertise the person-only linkSocialAccount surface"
+        );
+        assert!(
+            !text.contains("recordContentDecision"),
+            "agent skill prose must not advertise the human decision surface"
         );
     }
 }

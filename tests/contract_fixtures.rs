@@ -23,7 +23,11 @@ use wms::gateway::website_engine::{
     LeadHandoff, LeadHandoffQueryPayload, RecordGeoObservationPayload,
     PrepareLeadHandoffPayload, PutAssistantConfigVersionPayload, PutContentDraftPayload,
     ReleaseItemList, ReleaseManifest, ReleaseManifestList, RenewDeployLeasePayload,
-    RequestContentReviewPayload, Site, Tenant,
+    RequestContentReviewPayload, ReconcileSocialPublicationPayload,
+    RecordSocialPublicationObservationPayload, BeginSocialPublicationPayload,
+    CreateSocialPostDraftPayload, FreezeSocialPostVersionPayload,
+    SocialAccountConnectionList, SocialPostDraftList, SocialPostVersionList,
+    SocialPublicationList, Site, Tenant,
 };
 use wms::marketing::handoff::HandoffState;
 
@@ -310,6 +314,66 @@ fn every_fixture_matches_the_frozen_contract() {
                     assert!(run.fence_token.is_none(), "{name}");
                     assert!(run.fence_token_hash.is_some(), "{name}");
                 }
+            }
+            "createSocialPostDraft" => {
+                let parsed: CreateSocialPostDraftPayload = parse_payload(&payload, &name);
+                let draft = parsed.social_post_draft.expect("checked");
+                assert_eq!(
+                    draft.body.as_deref(),
+                    fixture.pointer("/request/body").and_then(serde_json::Value::as_str),
+                    "{name}"
+                );
+            }
+            "freezeSocialPostVersion" => {
+                let parsed: FreezeSocialPostVersionPayload = parse_payload(&payload, &name);
+                let version = parsed.social_post_version.expect("checked");
+                assert!(version.post_hash.is_some(), "{name}");
+                assert_eq!(parsed.replayed, Some(false), "{name}");
+            }
+            "beginSocialPublication" => {
+                let parsed: BeginSocialPublicationPayload = parse_payload(&payload, &name);
+                assert_error_codes(&parsed.error, &name);
+                if let Some(publication) = &parsed.social_publication {
+                    // The plaintext fence token ships exactly once here.
+                    assert!(publication.fence_token.is_some(), "{name}");
+                    assert!(publication.fence_token_hash.is_some(), "{name}");
+                    assert_eq!(parsed.replayed, Some(false), "{name}");
+                }
+            }
+            "recordSocialPublicationObservation" => {
+                let parsed: RecordSocialPublicationObservationPayload =
+                    parse_payload(&payload, &name);
+                let publication = parsed.social_publication.expect("checked");
+                let requested = fixture
+                    .pointer("/request/result")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                let expected = if requested == "unknown" { "pending_reconciliation" } else { requested };
+                assert_eq!(publication.status.as_deref(), Some(expected), "{name}");
+            }
+            "reconcileSocialPublication" => {
+                let parsed: ReconcileSocialPublicationPayload = parse_payload(&payload, &name);
+                let publication = parsed.social_publication.expect("checked");
+                assert_eq!(publication.status.as_deref(), Some("posted"), "{name}");
+            }
+            "socialPostDraftsBySite" => {
+                let parsed: SocialPostDraftList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "socialPostVersionsByDraft" => {
+                let parsed: SocialPostVersionList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "socialPublicationsByVersion" => {
+                let parsed: SocialPublicationList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+                // Per-destination claims are independent rows (E-SOC-01).
+                let rows = parsed.social_publication_list.unwrap_or_default();
+                assert!(rows.len() >= 2, "{name}");
+            }
+            "socialAccountsBySite" => {
+                let parsed: SocialAccountConnectionList = parse_payload(&payload, &name);
+                drop(parsed);
             }
             other => panic!("fixture {name}: unhandled operation {other}"),
         }

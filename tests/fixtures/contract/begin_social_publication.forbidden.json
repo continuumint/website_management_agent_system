@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "operation": "beginSocialPublication",
+  "request": {
+    "versionUuid": "sver-0001",
+    "destination": "x",
+    "expectedPostHash": "b0457401example"
+  },
+  "data": {
+    "beginSocialPublication": {
+      "error": {
+        "code": "FORBIDDEN",
+        "message": "no recorded human decision approves the exact post hash for this destination"
+      }
+    }
+  }
+}

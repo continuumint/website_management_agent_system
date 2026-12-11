@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "operation": "socialPostVersionsByDraft",
+  "request": { "draftUuid": "sdraft-0001" },
+  "data": {
+    "socialPostVersionsByDraft": {
+      "pageSize": 10,
+      "pageNumber": 0,
+      "total": 1,
+      "socialPostVersionList": [
+        { "versionUuid": "sver-0001", "draftUuid": "sdraft-0001", "postHash": "b0457401example", "revision": 0 }
+      ]
+    }
+  }
+}
