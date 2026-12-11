@@ -162,6 +162,7 @@ async fn inconclusive_lookup_keeps_the_write_pending() {
         drop_receipt_lookup: true,
         reject_intake: false,
         expire_sessions: false,
+        expire_leases: false,
     });
     let outcome = prepare_and_submit(&orchestrator).await.expect("submit");
     let handoff_uuid = outcome
@@ -192,6 +193,7 @@ async fn established_absence_resolves_failed_exit_one() {
         drop_receipt_lookup: false,
         reject_intake: false,
         expire_sessions: false,
+        expire_leases: false,
     });
     let outcome = prepare_and_submit(&orchestrator).await.expect("submit");
     let handoff_uuid = outcome

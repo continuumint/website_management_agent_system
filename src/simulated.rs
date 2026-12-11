@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hmac::{Hmac, Mac};
 use serde_json::Value;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use crate::config::{canonical_json, content_hash};
 use crate::gateway::website_engine::HandoffOutcome;
@@ -33,7 +33,7 @@ use crate::marketing::intake::{IntakeError, IntakeStore};
 const SIM_TIME_BASE_SECONDS: u64 = 1796841600;
 
 /// HMAC token-secret for the offline tenant.
-const SIM_TENANT_SECRET: &[u8] = b"wms-offline-fixture-tenant-secret";
+pub const SIM_TENANT_SECRET: &[u8] = b"wms-offline-fixture-tenant-secret";
 
 /// The HMAC mirror of the engine's `prepareLeadHandoff` payload
 /// binding: `{consent_policy_version, confirmed_fields,
@@ -197,8 +197,8 @@ struct SimDecisionRequest {
     ordinal: u64,
 }
 
-/// Content/decision state behind one lock: each op mutates it as the
-/// engine's single transaction does.
+/// Content/decision/release state behind one lock: each op mutates it
+/// as the engine's single transaction does.
 #[derive(Debug, Default)]
 struct SimContentStore {
     collections: BTreeMap<String, SimCollection>,
@@ -211,6 +211,80 @@ struct SimContentStore {
     batch_by_dedupe: BTreeMap<String, String>,
     requests: BTreeMap<String, SimDecisionRequest>,
     pending_request_by_subject: BTreeMap<String, String>,
+    /// Recorded decisions keyed by `subject_type#subject_hash` (the
+    /// v0.3 human decision surface binding subject hashes exactly).
+    approval_by_subject: BTreeMap<String, String>,
+}
+#[derive(Debug, Clone)]
+struct SimReleaseManifest {
+    manifest_uuid: String,
+    site_uuid: String,
+    target_uuid: String,
+    title: String,
+    manifest_hash: String,
+    frozen_by: String,
+    item_count: i64,
+    revision: i64,
+    ordinal: u64,
+}
+
+#[derive(Debug, Clone)]
+struct SimReleaseItem {
+    item_uuid: String,
+    manifest_uuid: String,
+    item_index: i64,
+    item_type: String,
+    subject_uuid: String,
+    subject_hash: String,
+    exact_version: String,
+    ordinal: u64,
+}
+
+#[derive(Debug, Clone)]
+struct SimDeployRun {
+    deploy_run_uuid: String,
+    manifest_uuid: String,
+    site_uuid: String,
+    target_uuid: String,
+    manifest_hash: String,
+    status: String,
+    outcome: Option<String>,
+    evidence: Option<Value>,
+    /// Only the SHA-256 is stored; the plaintext token ships once in
+    /// the `beginDeployRun` response and never from the twin again.
+    fence_token_hash: String,
+    lease_seconds: i64,
+    lease_expires_ordinal: u64,
+    started_by: String,
+    started_ordinal: u64,
+    completed_ordinal: Option<u64>,
+    revision: i64,
+    created_ordinal: u64,
+}
+
+#[derive(Debug, Clone)]
+struct SimProviderObservation {
+    provider_uuid: String,
+    deploy_run_uuid: String,
+    observation_hash: String,
+    observation: String,
+    signature: String,
+    revision: i64,
+    ordinal: u64,
+}
+
+/// The engine's release repositories mirrored in one lock: manifests
+/// dedupe on their content hash, at most one deploy claim exists per
+/// manifest, and observations replay on an identical hash.
+#[derive(Debug, Default)]
+struct SimReleaseStore {
+    manifests: BTreeMap<String, SimReleaseManifest>,
+    manifest_by_hash: BTreeMap<String, String>,
+    items: BTreeMap<String, Vec<SimReleaseItem>>,
+    deploy_runs: BTreeMap<String, SimDeployRun>,
+    run_by_manifest: BTreeMap<String, String>,
+    observations: BTreeMap<String, SimProviderObservation>,
+    observation_by_hash: BTreeMap<String, String>,
 }
 
 /// Scriptable fault switches for the reconciliation scenarios.
@@ -225,6 +299,9 @@ pub struct SimFaults {
     pub reject_intake: bool,
     /// The bound session counts as expired (FORBIDDEN path).
     pub expire_sessions: bool,
+    /// Every deploy lease counts as expired (pending-reconciliation
+    /// path for a valid fenced worker).
+    pub expire_leases: bool,
 }
 
 /// Simulated engines.
@@ -234,10 +311,13 @@ pub struct SimulatedEngines {
     session_by_token_hash: Mutex<BTreeMap<String, String>>,
     handoffs: Mutex<BTreeMap<String, SimHandoff>>,
     handoff_by_key: Mutex<BTreeMap<String, String>>,
-    marketing: IntakeStore,
     faults: Mutex<SimFaults>,
+    marketing: IntakeStore,
     clock: AtomicU64,
     content: Mutex<SimContentStore>,
+    /// Release-integrity state (contract v0.4, E-06) behind the same
+    /// single-writer lock discipline as the content store.
+    release: Mutex<SimReleaseStore>,
     /// `recordContentDecision` acts as the gateway person principal
     /// while this is set. Offline the twin serves the agent runtime,
     /// so the default is the engine's agent rejection.
@@ -266,6 +346,7 @@ impl SimulatedEngines {
             faults: Mutex::new(SimFaults::default()),
             clock: AtomicU64::new(1),
             content: Mutex::new(SimContentStore::default()),
+            release: Mutex::new(SimReleaseStore::default()),
             decision_as_person: Mutex::new(false),
         }
     }
@@ -1507,10 +1588,13 @@ impl SimulatedEngines {
             "actorKind": "person",
             "revision": 1,
         });
+        let subject_key = format!("{}#{}", request.subject_type, request.subject_hash);
+        let decision_request_value = Self::decision_request_value(request);
         request.revision += 1;
+        store.approval_by_subject.insert(subject_key, action.clone());
         Ok(serde_json::json!({
             "recordContentDecision": {
-                "decisionRequest": Self::decision_request_value(request),
+                "decisionRequest": decision_request_value,
                 "decision": decision,
             }
         }))
@@ -1609,6 +1693,691 @@ impl SimulatedEngines {
         }))
     }
 
+    // -- release integrity operations (contract v0.4, E-06) --------------
+
+    /// The engine's `manifest_hash_for`: sha256 over canonical JSON
+    /// with the items sorted by their exact-version binding.
+    fn manifest_hash_for(
+        site_uuid: &str,
+        target_uuid: &str,
+        title: &str,
+        items: &[Value],
+    ) -> String {
+        let mut sorted: Vec<&Value> = items.iter().collect();
+        sorted.sort_by_key(|item| {
+            (
+                item.get("subject_uuid").and_then(Value::as_str).unwrap_or("").to_string(),
+                item.get("subject_hash").and_then(Value::as_str).unwrap_or("").to_string(),
+                item.get("exact_version").and_then(Value::as_str).unwrap_or("").to_string(),
+            )
+        });
+        let list: Vec<Value> = sorted.into_iter().cloned().collect();
+        content_hash(&serde_json::json!({
+            "site_uuid": site_uuid,
+            "target_uuid": target_uuid,
+            "title": title,
+            "items": list,
+        }))
+    }
+
+    fn is_64_hex(value: &str) -> bool {
+        value.len() == 64
+            && value
+                .chars()
+                .all(|c| c.is_ascii_hexdigit())
+    }
+
+    fn fence_token_hash(token: &str) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(token.as_bytes());
+        let digest = hasher.finalize();
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// The provider-observation HMAC over the canonical serialization
+    /// of the observation string (engine `crypto.hmac_payload`; the
+    /// engine's observation argument is a JSONString).
+    pub fn provider_observation_hmac(secret: &[u8], observation: &str) -> String {
+        let mut mac =
+            <Hmac<Sha256> as Mac>::new_from_slice(secret).expect("HMAC accepts any key length");
+        mac.update(canonical_json(&Value::String(observation.to_string())).as_bytes());
+        let bytes = mac.finalize().into_bytes();
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn release_manifest_value(manifest: &SimReleaseManifest) -> Value {
+        serde_json::json!({
+            "partitionKey": "part-offline-1",
+            "manifestUuid": manifest.manifest_uuid,
+            "siteUuid": manifest.site_uuid,
+            "targetUuid": manifest.target_uuid,
+            "title": manifest.title,
+            "status": "frozen",
+            "manifestHash": manifest.manifest_hash,
+            "itemCount": manifest.item_count,
+            "frozenBy": manifest.frozen_by,
+            "frozenAt": iso_from_ordinal(manifest.ordinal),
+            "revision": manifest.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(manifest.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(manifest.ordinal),
+        })
+    }
+
+    fn release_item_value(item: &SimReleaseItem) -> Value {
+        serde_json::json!({
+            "partitionKey": "part-offline-1",
+            "itemUuid": item.item_uuid,
+            "manifestUuid": item.manifest_uuid,
+            "itemIndex": item.item_index,
+            "itemType": item.item_type,
+            "subjectUuid": item.subject_uuid,
+            "subjectHash": item.subject_hash,
+            "exactVersion": item.exact_version,
+            "revision": 1,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(item.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(item.ordinal),
+        })
+    }
+
+    fn deploy_run_value(run: &SimDeployRun, fence_token: Option<&str>) -> Value {
+        let started_at = iso_from_ordinal(run.started_ordinal);
+        serde_json::json!({
+            "partitionKey": "part-offline-1",
+            "deployRunUuid": run.deploy_run_uuid,
+            "manifestUuid": run.manifest_uuid,
+            "siteUuid": run.site_uuid,
+            "targetUuid": run.target_uuid,
+            "manifestHash": run.manifest_hash,
+            "status": run.status,
+            "outcome": run.outcome,
+            "evidence": run.evidence,
+            "fenceToken": fence_token,
+            "fenceTokenHash": run.fence_token_hash,
+            "leaseSeconds": run.lease_seconds,
+            "leaseExpiresAt": iso_from_ordinal(run.lease_expires_ordinal),
+            "startedBy": run.started_by,
+            "startedAt": started_at,
+            "completedAt": run.completed_ordinal.map(iso_from_ordinal),
+            "revision": run.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(run.created_ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(run.created_ordinal),
+        })
+    }
+
+    fn provider_observation_value(observation: &SimProviderObservation) -> Value {
+        serde_json::json!({
+            "partitionKey": "part-offline-1",
+            "providerUuid": observation.provider_uuid,
+            "deployRunUuid": observation.deploy_run_uuid,
+            "observationHash": observation.observation_hash,
+            "observation": observation.observation,
+            "signature": observation.signature,
+            "revision": observation.revision,
+            "createdBy": "sim-actor",
+            "createdAt": iso_from_ordinal(observation.ordinal),
+            "updatedBy": "sim-actor",
+            "updatedAt": iso_from_ordinal(observation.ordinal),
+        })
+    }
+
+    /// `parse_release_items` boundary check (E-REL-01): every item is a
+    /// JSON object binding subject_uuid, a 64-hex subject_hash and an
+    /// exact_version; item_type is pinned to `content_version`; at
+    /// least one item.
+    fn parse_release_items(raw_items: Vec<Value>) -> Result<Vec<Value>, Value> {
+        if raw_items.is_empty() {
+            return Err(Self::structured_error(
+                "CONFLICT",
+                "a release manifest requires at least one item",
+            ));
+        }
+        let mut items = Vec::new();
+        for raw in raw_items {
+            let Some(item) = raw.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok())
+            else {
+                return Err(Self::structured_error(
+                    "CONFLICT",
+                    "release item is not valid JSON",
+                ));
+            };
+            let Some(object) = item.as_object() else {
+                return Err(Self::structured_error(
+                    "CONFLICT",
+                    "each release item must be a JSON object",
+                ));
+            };
+            if object.get("item_type").and_then(Value::as_str) != Some("content_version") {
+                return Err(Self::structured_error(
+                    "CONFLICT",
+                    "release item item_type must be 'content_version'",
+                ));
+            }
+            for key in ["subject_uuid", "subject_hash", "exact_version"] {
+                let Some(value) = object.get(key).and_then(Value::as_str) else {
+                    return Err(Self::structured_error(
+                        "CONFLICT",
+                        format!(
+                            "release item is missing its exact-version binding {key:?}"
+                        ),
+                    ));
+                };
+                if key == "subject_hash" && !Self::is_64_hex(value) {
+                    return Err(Self::structured_error(
+                        "CONFLICT",
+                        "release item subject_hash must be a 64-character hex content hash",
+                    ));
+                }
+                if value.trim().is_empty() {
+                    return Err(Self::structured_error(
+                        "CONFLICT",
+                        format!("release item binding {key:?} must not be empty"),
+                    ));
+                }
+            }
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    fn op_freeze_release_manifest(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = string_arg(variables, "siteUuid");
+        let target_uuid = string_arg(variables, "targetUuid");
+        let title = string_arg(variables, "title");
+        let raw_items = variables
+            .get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if site_uuid != self.config.site_uuid {
+            return Ok(Self::error_envelope(
+                "freezeReleaseManifest",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    format!("site {site_uuid:?} does not exist in this tenant partition"),
+                ),
+            ));
+        }
+        let items = match Self::parse_release_items(raw_items) {
+            Ok(items) => items,
+            Err(error) => return Ok(Self::error_envelope("freezeReleaseManifest", error)),
+        };
+        let manifest_hash = Self::manifest_hash_for(&site_uuid, &target_uuid, &title, &items);
+        let mut release = self.release.lock().expect("release store");
+        if let Some(existing_uuid) = release.manifest_by_hash.get(&manifest_hash).cloned() {
+            let manifest = release.manifests.get(&existing_uuid).expect("indexed");
+            return Ok(serde_json::json!({
+                "freezeReleaseManifest": {
+                    "releaseManifest": Self::release_manifest_value(manifest),
+                    "replayed": true,
+                }
+            }));
+        }
+        let manifest_uuid = format!("man-{:016x}", self.tick());
+        let manifest = SimReleaseManifest {
+            manifest_uuid: manifest_uuid.clone(),
+            site_uuid: site_uuid.clone(),
+            target_uuid: target_uuid.clone(),
+            title,
+            manifest_hash: manifest_hash.clone(),
+            frozen_by: "sim-actor".to_string(),
+            item_count: items.len() as i64,
+            revision: 1,
+            ordinal: self.tick(),
+        };
+        let mut release_items = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            release_items.push(SimReleaseItem {
+                item_uuid: format!("rit-{:016x}", self.tick()),
+                manifest_uuid: manifest_uuid.clone(),
+                item_index: index as i64,
+                item_type: item.get("item_type").and_then(Value::as_str).unwrap_or("").to_string(),
+                subject_uuid: item.get("subject_uuid").and_then(Value::as_str).unwrap_or("").to_string(),
+                subject_hash: item.get("subject_hash").and_then(Value::as_str).unwrap_or("").to_string(),
+                exact_version: item.get("exact_version").and_then(Value::as_str).unwrap_or("").to_string(),
+                ordinal: self.tick(),
+            });
+        }
+        // The v0.3 decision surface is the only approval path: freeze
+        // submits the pending release_manifest_review request bound to
+        // the exact manifest hash.
+        let request = SimDecisionRequest {
+            request_uuid: format!("req-{:016x}", self.tick()),
+            site_uuid: site_uuid.clone(),
+            subject_type: "release_manifest".to_string(),
+            subject_uuid: manifest_uuid.clone(),
+            subject_hash: manifest_hash.clone(),
+            request_type: "release_manifest_review".to_string(),
+            requested_by: "sim-actor".to_string(),
+            status: "pending".to_string(),
+            resolved_decision_uuid: None,
+            revision: 1,
+            ordinal: self.tick(),
+        };
+        let mut store = self.content.lock().expect("content store");
+        store
+            .requests
+            .insert(request.request_uuid.clone(), request.clone());
+        store
+            .pending_request_by_subject
+            .insert(manifest_uuid.clone(), request.request_uuid.clone());
+        drop(store);
+        release
+            .manifests
+            .insert(manifest_uuid.clone(), manifest.clone());
+        release
+            .manifest_by_hash
+            .insert(manifest_hash, manifest_uuid.clone());
+        release.items.insert(manifest_uuid.clone(), release_items);
+        Ok(serde_json::json!({
+            "freezeReleaseManifest": {
+                "releaseManifest": Self::release_manifest_value(&manifest),
+                "replayed": false,
+            }
+        }))
+    }
+
+    fn op_begin_deploy_run(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let manifest_uuid = string_arg(variables, "manifestUuid");
+        let expected_hash = string_arg(variables, "expectedManifestHash");
+        let mut release = self.release.lock().expect("release store");
+        let Some(manifest) = release.manifests.get(&manifest_uuid).cloned() else {
+            return Ok(Self::error_envelope(
+                "beginDeployRun",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    "release manifest does not exist in this tenant partition",
+                ),
+            ));
+        };
+        if expected_hash != manifest.manifest_hash {
+            return Ok(Self::error_envelope(
+                "beginDeployRun",
+                Self::structured_error(
+                    "STALE_SUBJECT",
+                    "expected_manifest_hash does not match the frozen manifest content hash; the caller is acting on a stale subject",
+                ),
+            ));
+        }
+        let approved = {
+            let store = self.content.lock().expect("content store");
+            store
+                .approval_by_subject
+                .get(&format!("release_manifest#{}", manifest.manifest_hash))
+                .map(|action| action.as_str().to_string())
+        };
+        if approved.as_deref() != Some("approve") {
+            return Ok(Self::error_envelope(
+                "beginDeployRun",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "no recorded human decision approves the exact manifest hash; decide the manifest's pending release request through recordContentDecision before deploying",
+                ),
+            ));
+        }
+        if let Some(existing_uuid) = release.run_by_manifest.get(&manifest_uuid).cloned() {
+            let run = release.deploy_runs.get(&existing_uuid).expect("indexed");
+            return Ok(serde_json::json!({
+                "beginDeployRun": {
+                    "deployRun": Self::deploy_run_value(run, None),
+                    "replayed": true,
+                }
+            }));
+        }
+        let fence_token = format!("fence-{:016x}{:016x}", self.tick(), self.tick() + 1);
+        let run = SimDeployRun {
+            deploy_run_uuid: format!("dep-{:016x}", self.tick()),
+            manifest_uuid: manifest_uuid.clone(),
+            site_uuid: manifest.site_uuid.clone(),
+            target_uuid: manifest.target_uuid.clone(),
+            manifest_hash: manifest.manifest_hash.clone(),
+            status: "running".to_string(),
+            outcome: None,
+            evidence: None,
+            fence_token_hash: Self::fence_token_hash(&fence_token),
+            lease_seconds: 600,
+            lease_expires_ordinal: self.tick() + self.lease_ordinal_span(),
+            started_by: "sim-actor".to_string(),
+            started_ordinal: self.tick(),
+            completed_ordinal: None,
+            revision: 1,
+            created_ordinal: self.tick(),
+        };
+        release
+            .run_by_manifest
+            .insert(manifest_uuid, run.deploy_run_uuid.clone());
+        release
+            .deploy_runs
+            .insert(run.deploy_run_uuid.clone(), run.clone());
+        // The plaintext token leaves exactly once, in this response.
+        Ok(serde_json::json!({
+            "beginDeployRun": {
+                "deployRun": Self::deploy_run_value(&run, Some(&fence_token)),
+                "replayed": false,
+            }
+        }))
+    }
+
+    /// Lease span in the twin's 10-second clock ordinals (600 s).
+    fn lease_ordinal_span(&self) -> u64 {
+        60
+    }
+
+    fn lease_expired(&self, run: &SimDeployRun) -> bool {
+        self.faults.lock().expect("faults").expire_leases
+            || self.clock_now() > run.lease_expires_ordinal
+    }
+
+    fn clock_now(&self) -> u64 {
+        self.clock.load(Ordering::SeqCst)
+    }
+
+    fn op_renew_deploy_lease(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let deploy_run_uuid = string_arg(variables, "deployRunUuid");
+        let fence_token = string_arg(variables, "fenceToken");
+        let mut release = self.release.lock().expect("release store");
+        let Some(run) = release.deploy_runs.get_mut(&deploy_run_uuid) else {
+            return Ok(Self::error_envelope(
+                "renewDeployLease",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    "deploy run does not exist in this tenant partition",
+                ),
+            ));
+        };
+        if run.fence_token_hash != Self::fence_token_hash(&fence_token) {
+            return Ok(Self::error_envelope(
+                "renewDeployLease",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "the presented fence token does not match the current deploy claim; the caller is not the fenced worker",
+                ),
+            ));
+        }
+        if run.status != "running" && run.status != "pending_reconciliation" {
+            return Ok(Self::error_envelope(
+                "renewDeployLease",
+                Self::structured_error(
+                    "INVALID_TRANSITION",
+                    format!("deploy run is {}; no lease is renewable on a terminal run", run.status),
+                ),
+            ));
+        }
+        run.lease_expires_ordinal = self.clock_now() + self.lease_ordinal_span();
+        run.revision += 1;
+        Ok(serde_json::json!({
+            "renewDeployLease": {
+                "deployRun": Self::deploy_run_value(run, None),
+            }
+        }))
+    }
+
+    fn op_complete_deploy_run(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let deploy_run_uuid = string_arg(variables, "deployRunUuid");
+        let fence_token = string_arg(variables, "fenceToken");
+        let outcome = string_arg(variables, "outcome");
+        let evidence = variables.get("evidence").cloned().filter(|v| !v.is_null());
+        if outcome != "completed" && outcome != "failed" && outcome != "unknown" {
+            return Ok(Self::error_envelope(
+                "completeDeployRun",
+                Self::structured_error(
+                    "CONFLICT",
+                    "outcome must be one of ('completed', 'failed', 'unknown')",
+                ),
+            ));
+        }
+        let mut release = self.release.lock().expect("release store");
+        let Some(run) = release.deploy_runs.get_mut(&deploy_run_uuid) else {
+            return Ok(Self::error_envelope(
+                "completeDeployRun",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    "deploy run does not exist in this tenant partition",
+                ),
+            ));
+        };
+        if run.fence_token_hash != Self::fence_token_hash(&fence_token) {
+            return Ok(Self::error_envelope(
+                "completeDeployRun",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "the presented fence token does not match the current deploy claim; the caller is not the fenced worker",
+                ),
+            ));
+        }
+        if run.status == "completed" || run.status == "failed" {
+            let recorded = run.outcome.clone().unwrap_or_default();
+            if recorded == outcome {
+                return Ok(serde_json::json!({
+                    "completeDeployRun": {
+                        "deployRun": Self::deploy_run_value(run, None),
+                    }
+                }));
+            }
+            return Ok(Self::error_envelope(
+                "completeDeployRun",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!("deploy run already completed with outcome {recorded}; {outcome:?} conflicts"),
+                ),
+            ));
+        }
+        if run.status == "pending_reconciliation" {
+            return Ok(Self::error_envelope(
+                "completeDeployRun",
+                Self::structured_error(
+                    "CONFLICT",
+                    "deploy run is pending reconciliation; completing it requires the reconciliation path, not another fenced attempt",
+                ),
+            ));
+        }
+        let expired = self.lease_expired(run);
+        let provided = evidence.is_some();
+        let mut merged = evidence.unwrap_or(Value::Object(serde_json::Map::new()));
+        let parked = outcome == "unknown" || expired;
+        if parked {
+            // Plan §7: lease expiry alone does not prove the write
+            // failed. The run parks in pending_reconciliation; no
+            // fenced path ever auto-marks it failed.
+            run.status = "pending_reconciliation".to_string();
+            run.outcome = None;
+            if outcome != "unknown" {
+                merged["claimed_outcome"] = Value::String(outcome.clone());
+            }
+            if expired {
+                merged["lease_expired"] = Value::Bool(true);
+            }
+            run.evidence = Some(merged);
+        } else {
+            run.status = outcome.clone();
+            run.outcome = Some(outcome.clone());
+            run.completed_ordinal = Some(self.tick());
+            run.evidence = if provided { Some(merged) } else { None };
+        }
+        run.revision += 1;
+        Ok(serde_json::json!({
+            "completeDeployRun": {
+                "deployRun": Self::deploy_run_value(run, None),
+            }
+        }))
+    }
+
+    fn op_append_provider_observation(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let deploy_run_uuid = string_arg(variables, "deployRunUuid");
+        let fence_token = string_arg(variables, "fenceToken");
+        let observation = string_arg(variables, "observation");
+        let signature = string_arg(variables, "signature");
+        let mut release = self.release.lock().expect("release store");
+        let Some(run) = release.deploy_runs.get(&deploy_run_uuid) else {
+            return Ok(Self::error_envelope(
+                "appendProviderDeployment",
+                Self::structured_error(
+                    "TENANT_SCOPE_INVALID",
+                    "deploy run does not exist in this tenant partition",
+                ),
+            ));
+        };
+        if run.fence_token_hash != Self::fence_token_hash(&fence_token) {
+            return Ok(Self::error_envelope(
+                "appendProviderDeployment",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "the presented fence token does not match the current deploy claim; the caller is not the fenced worker",
+                ),
+            ));
+        }
+        if run.status == "completed" || run.status == "failed" {
+            return Ok(Self::error_envelope(
+                "appendProviderDeployment",
+                Self::structured_error(
+                    "INVALID_TRANSITION",
+                    format!("deploy run is {}; no further observations attach to a terminal run", run.status),
+                ),
+            ));
+        }
+        let expected = Self::provider_observation_hmac(SIM_TENANT_SECRET, &observation);
+        if expected != signature.trim().to_lowercase() {
+            return Ok(Self::error_envelope(
+                "appendProviderDeployment",
+                Self::structured_error(
+                    "FORBIDDEN",
+                    "provider observation signature does not verify against the tenant HMAC secret reference; the callback is refused, never stored",
+                ),
+            ));
+        }
+        let observation_hash = content_hash(&Value::String(observation.clone()));
+        if let Some(existing_uuid) = release.observation_by_hash.get(&observation_hash).cloned() {
+            let existing = release.observations.get(&existing_uuid).expect("indexed");
+            return Ok(serde_json::json!({
+                "appendProviderDeployment": {
+                    "providerDeployment": Self::provider_observation_value(existing),
+                    "replayed": true,
+                }
+            }));
+        }
+        let row = SimProviderObservation {
+            provider_uuid: format!("prd-{:016x}", self.tick()),
+            deploy_run_uuid,
+            observation_hash,
+            observation,
+            signature,
+            revision: 1,
+            ordinal: self.tick(),
+        };
+        release
+            .observation_by_hash
+            .insert(row.observation_hash.clone(), row.provider_uuid.clone());
+        release
+            .observations
+            .insert(row.provider_uuid.clone(), row.clone());
+        Ok(serde_json::json!({
+            "appendProviderDeployment": {
+                "providerDeployment": Self::provider_observation_value(&row),
+                "replayed": false,
+            }
+        }))
+    }
+
+    fn op_query_release_manifest(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let manifest_uuid = string_arg(variables, "manifestUuid");
+        let release = self.release.lock().expect("release store");
+        let value = release
+            .manifests
+            .get(&manifest_uuid)
+            .map(Self::release_manifest_value);
+        Ok(serde_json::json!({ "releaseManifest": value }))
+    }
+
+    fn op_query_release_manifest_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let status = variables.get("status").and_then(Value::as_str);
+        let (limit, page, total, items) = {
+            let release = self.release.lock().expect("release store");
+            let items: Vec<Value> = release
+                .manifests
+                .values()
+                // The twin freezes manifests only into `frozen`; the
+                // engine's list filter passes the status spelling
+                // through unchanged.
+                .filter(|_manifest| status.map_or(true, |s| s == "frozen"))
+                .map(Self::release_manifest_value)
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "releaseManifestList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "releaseManifestList": items,
+            }
+        }))
+    }
+
+    fn op_query_release_items(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let manifest_uuid = string_arg(variables, "manifestUuid");
+        let (limit, page, total, items) = {
+            let release = self.release.lock().expect("release store");
+            let items: Vec<Value> = release
+                .items
+                .get(&manifest_uuid)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(Self::release_item_value)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "releaseItemsByManifest": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "releaseItemList": items,
+            }
+        }))
+    }
+
+    fn op_query_deploy_runs(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let manifest_uuid = string_arg(variables, "manifestUuid");
+        let (limit, page, total, items) = {
+            let release = self.release.lock().expect("release store");
+            let items: Vec<Value> = release
+                .deploy_runs
+                .values()
+                .filter(|run| run.manifest_uuid == manifest_uuid)
+                .map(|run| Self::deploy_run_value(run, None))
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "deployRunsByManifest": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "deployRunList": items,
+            }
+        }))
+    }
+
     // -- marketing engine operations --------------------------------------
 
     /// Local-only intake over the fixture contract names: unique key,
@@ -1693,6 +2462,15 @@ impl SimulatedEngines {
             "contentDocument" => self.op_query_content_document(variables),
             "contentDocumentList" => self.op_query_content_document_list(variables),
             "contentDocumentVersionsByDocument" => self.op_query_content_versions(variables),
+            "freezeReleaseManifest" => self.op_freeze_release_manifest(variables),
+            "beginDeployRun" => self.op_begin_deploy_run(variables),
+            "renewDeployLease" => self.op_renew_deploy_lease(variables),
+            "completeDeployRun" => self.op_complete_deploy_run(variables),
+            "appendProviderDeployment" => self.op_append_provider_observation(variables),
+            "releaseManifest" => self.op_query_release_manifest(variables),
+            "releaseManifestList" => self.op_query_release_manifest_list(variables),
+            "releaseItemsByManifest" => self.op_query_release_items(variables),
+            "deployRunsByManifest" => self.op_query_deploy_runs(variables),
             "decisionRequestList" => self.op_query_decision_requests(variables),
             "leadHandoff" => self.op_query_lead_handoff(variables),
             crate::marketing::OFFLINE_FIXTURE_INTAKE_OPERATION => self.op_intake(variables),

@@ -3,7 +3,7 @@
 //! The client must not hand-mirror the engine's GraphQL surface. This
 //! module parses the pinned schema snapshot (`tests/fixtures/
 //! engine_schema_snapshot.graphql`, byte-verified against the engine
-//! snapshot at commit `a2cc5361` (contract v0.3) and mechanically proves:
+//! snapshot at commit `df26a580` (contract v0.4) and mechanically proves:
 //! - the pinned artifact's pin header and body SHA256,
 //! - the contract v0.2 readiness addition: the `siteReadiness` query,
 //!   its exact variable argument, and the `SiteReadinessType` field set.
@@ -19,16 +19,20 @@ use graphql_parser::schema::{parse_schema, Definition, Document, Type, TypeDefin
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const PIN_HEADER_LINES: usize = 6;
-const ENGINE_COMMIT: &str = "a2cc5361";
+const PIN_HEADER_LINES: usize = 7;
+const ENGINE_COMMIT: &str = "df26a580";
 /// SHA256 prefix of the unpinned engine snapshot body (frozen contract).
-const SNAPSHOT_SHA256_PREFIX: &str = "20fdc02e52d6976cb7";
+const SNAPSHOT_SHA256_PREFIX: &str = "ea9bd0baabc4b7bd";
 /// Full SHA256 of the pinned body for the byte-strict integrity check.
-const SNAPSHOT_SHA256: &str = "20fdc02e52d6976cb7089894092830dd960bd877060ba759eebb846c8691fdf5";
+const SNAPSHOT_SHA256: &str = "ea9bd0baabc4b7bd70e1eee4838e48fbc6a346fe29e928d53c81185f11513951";
 
-/// The frozen operation surface: fourteen mutations plus the five
-/// contract queries.
-const FROZEN_MUTATIONS: [&str; 14] = [
+/// The frozen operation surface: nineteen mutations plus the nine
+/// contract queries (contract v0.4 extends the v0.3 surface
+/// additively with the release-integrity ops).
+const FROZEN_MUTATIONS: [&str; 19] = [
+    "appendProviderDeployment",
+    "beginDeployRun",
+    "completeDeployRun",
     "createTenant",
     "createSite",
     "putAssistantConfigVersion",
@@ -42,14 +46,20 @@ const FROZEN_MUTATIONS: [&str; 14] = [
     "createContentVersion",
     "importShadowContent",
     "requestContentReview",
+    "freezeReleaseManifest",
     "recordContentDecision",
+    "renewDeployLease",
 ];
-const FROZEN_QUERIES: [&str; 5] = [
+const FROZEN_QUERIES: [&str; 9] = [
+    "deployRunsByManifest",
     "leadHandoff",
     "contentDocument",
     "contentDocumentList",
     "contentDocumentVersionsByDocument",
     "decisionRequestList",
+    "releaseItemsByManifest",
+    "releaseManifest",
+    "releaseManifestList",
 ];
 /// Contract error codes the client must be able to surface (§0).
 const CONTRACT_ERROR_CODES: [&str; 4] = [
@@ -646,4 +656,196 @@ fn content_governance_surface_is_pinned_to_the_sdl() {
         args.iter().any(|(name, _)| name == "approvedBy"),
         "pinned SDL: recordContentDecision lost the approved_by rejection trap"
     );
+}
+
+/// The contract v0.4 release mutations and their pinned payload
+/// classes (SDL return types).
+const RELEASE_MUTATION_RETURNS: [(&str, &str); 5] = [
+    ("freezeReleaseManifest", "FreezeReleaseManifest"),
+    ("beginDeployRun", "BeginDeployRun"),
+    ("renewDeployLease", "RenewDeployLease"),
+    ("completeDeployRun", "CompleteDeployRun"),
+    ("appendProviderDeployment", "AppendProviderDeployment"),
+];
+/// The contract v0.4 release reads and their pinned return classes.
+const RELEASE_QUERY_RETURNS: [(&str, &str); 4] = [
+    ("releaseManifest", "ReleaseManifestType"),
+    ("releaseManifestList", "ReleaseManifestListType"),
+    ("releaseItemsByManifest", "ReleaseItemListType"),
+    ("deployRunsByManifest", "DeployRunListType"),
+];
+/// The pinned field sets of the v0.4 release classes, in SDL order.
+const RELEASE_TYPE_FIELDS: [(&str, &[&str]); 4] = [
+    ("ReleaseManifestType", &RELEASE_MANIFEST_FIELDS),
+    ("ReleaseItemType", &RELEASE_ITEM_FIELDS),
+    ("DeployRunType", &DEPLOY_RUN_FIELDS),
+    ("ProviderDeploymentType", &PROVIDER_DEPLOYMENT_FIELDS),
+];
+const RELEASE_MANIFEST_FIELDS: [&str; 15] = [
+    "partitionKey",
+    "manifestUuid",
+    "siteUuid",
+    "targetUuid",
+    "title",
+    "status",
+    "manifestHash",
+    "itemCount",
+    "frozenBy",
+    "frozenAt",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+const RELEASE_ITEM_FIELDS: [&str; 13] = [
+    "partitionKey",
+    "itemUuid",
+    "manifestUuid",
+    "itemIndex",
+    "itemType",
+    "subjectUuid",
+    "subjectHash",
+    "exactVersion",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+const DEPLOY_RUN_FIELDS: [&str; 21] = [
+    "partitionKey",
+    "deployRunUuid",
+    "manifestUuid",
+    "siteUuid",
+    "targetUuid",
+    "manifestHash",
+    "status",
+    "outcome",
+    "evidence",
+    "fenceToken",
+    "fenceTokenHash",
+    "leaseSeconds",
+    "leaseExpiresAt",
+    "startedBy",
+    "startedAt",
+    "completedAt",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+const PROVIDER_DEPLOYMENT_FIELDS: [&str; 11] = [
+    "partitionKey",
+    "providerUuid",
+    "deployRunUuid",
+    "observationHash",
+    "observation",
+    "signature",
+    "revision",
+    "createdBy",
+    "createdAt",
+    "updatedBy",
+    "updatedAt",
+];
+
+#[test]
+fn release_integrity_surface_is_pinned_to_the_sdl() {
+    let sdl = parse_pinned();
+
+    // Every release mutation exists with exact casing and returns its
+    // pinned payload class.
+    for (operation, returns) in RELEASE_MUTATION_RETURNS {
+        assert!(
+            sdl.field_args(MUTATION_ROOT, operation).is_some(),
+            "pinned SDL: release mutation {operation} missing"
+        );
+        let observed = sdl
+            .field_return(MUTATION_ROOT, operation)
+            .unwrap_or_else(|| panic!("pinned SDL: {operation} return type"));
+        assert_eq!(observed, returns, "pinned SDL: {operation} return class drifted");
+    }
+    // Every release read exists with exact casing and its pinned
+    // return class.
+    for (operation, returns) in RELEASE_QUERY_RETURNS {
+        assert!(
+            sdl.field_args(QUERY_ROOT, operation).is_some(),
+            "pinned SDL: release query {operation} missing"
+        );
+        let observed = sdl
+            .field_return(QUERY_ROOT, operation)
+            .unwrap_or_else(|| panic!("pinned SDL: {operation} return type"));
+        assert_eq!(observed, returns, "pinned SDL: {operation} return class drifted");
+    }
+    // The pinned release-class field sets, in SDL order, are intact.
+    for (type_name, fields) in RELEASE_TYPE_FIELDS {
+        let field_names: Vec<String> = sdl
+            .objects
+            .get(type_name)
+            .unwrap_or_else(|| panic!("pinned SDL: {type_name} missing"))
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect();
+        let pinned: Vec<String> = fields.iter().map(|name| name.to_string()).collect();
+        assert_eq!(
+            field_names, pinned,
+            "pinned SDL: {type_name} field set drifted from the contract v0.4 pin"
+        );
+    }
+
+    // Argument pinning: the fencing arguments keep their names and
+    // nullability exactly.
+    let begin_args = sdl
+        .field_args(MUTATION_ROOT, "beginDeployRun")
+        .expect("pinned SDL: beginDeployRun args");
+    assert_eq!(
+        begin_args,
+        &[
+            // SDL order: the manifest hash gate is the first argument.
+            ("expectedManifestHash".to_string(), "String!".to_string()),
+            ("manifestUuid".to_string(), "ID!".to_string()),
+        ],
+        "pinned SDL: beginDeployRun argument surface drifted"
+    );
+    let complete_args = sdl
+        .field_args(MUTATION_ROOT, "completeDeployRun")
+        .expect("pinned SDL: completeDeployRun args");
+    assert!(
+        complete_args
+            .iter()
+            .any(|(name, _)| name == "fenceToken"),
+        "pinned SDL: completeDeployRun lost its fence token argument"
+    );
+    let freeze_args = sdl
+        .field_args(MUTATION_ROOT, "freezeReleaseManifest")
+        .expect("pinned SDL: freezeReleaseManifest args");
+    assert!(
+        freeze_args.iter().any(|(name, type_text)| name == "items" && type_text == "[String]!"),
+        "pinned SDL: freezeReleaseManifest lost its [String]! items argument"
+    );
+
+    // Replay semantics pinned in the SDL: freeze, begin and
+    // append expose `replayed`; the fence-guarded renew/complete do
+    // not.
+    for payload in ["FreezeReleaseManifest", "BeginDeployRun", "AppendProviderDeployment"] {
+        let fields = sdl
+            .objects
+            .get(payload)
+            .unwrap_or_else(|| panic!("pinned SDL: {payload} missing"));
+        assert!(
+            fields.iter().any(|(name, _)| name == "replayed"),
+            "pinned SDL: {payload} lost its replayed flag"
+        );
+    }
+    for payload in ["RenewDeployLease", "CompleteDeployRun"] {
+        let fields = sdl
+            .objects
+            .get(payload)
+            .unwrap_or_else(|| panic!("pinned SDL: {payload} missing"));
+        assert!(
+            !fields.iter().any(|(name, _)| name == "replayed"),
+            "pinned SDL: {payload} gained a replayed flag it never had"
+        );
+    }
 }

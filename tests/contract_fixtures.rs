@@ -12,10 +12,14 @@ use wms::config::load_policy_bytes;
 use wms::exit_codes::{ContractErrorCode, EngineErrorPayload};
 use wms::gateway::marketing_engine::{LocalLeadIntakePayload, ReceiptLookupPayload};
 use wms::gateway::website_engine::{
-    ActivateAssistantConfigPayload, AssistantSession, ContentDocument, ContentDocumentList,
-    ContentVersionList, CreateContentVersionPayload, DecisionRequestList, CreateAssistantSessionPayload, CreateSitePayload,
-    CreateTenantPayload, ImportShadowContentPayload, LeadHandoff, LeadHandoffQueryPayload,
+    ActivateAssistantConfigPayload, AppendProviderDeploymentPayload, AssistantSession,
+    BeginDeployRunPayload, CompleteDeployRunPayload,
+    ContentDocument, ContentDocumentList, ContentVersionList, CreateContentVersionPayload, DecisionRequestList,
+
+    CreateAssistantSessionPayload, CreateSitePayload, CreateTenantPayload, DeployRunList,
+    FreezeReleaseManifestPayload, ImportShadowContentPayload, LeadHandoff, LeadHandoffQueryPayload,
     PrepareLeadHandoffPayload, PutAssistantConfigVersionPayload, PutContentDraftPayload,
+    ReleaseItemList, ReleaseManifest, ReleaseManifestList, RenewDeployLeasePayload,
     RequestContentReviewPayload, Site, Tenant,
 };
 use wms::marketing::handoff::HandoffState;
@@ -102,6 +106,7 @@ fn every_fixture_matches_the_frozen_contract() {
             }
             "createTenant" => {
                 let parsed: CreateTenantPayload = parse_payload(&payload, &name);
+                drop(parsed);
             }
             "createSite" => {
                 let parsed: CreateSitePayload = parse_payload(&payload, &name);
@@ -167,6 +172,55 @@ fn every_fixture_matches_the_frozen_contract() {
                 let parsed: RequestContentReviewPayload = parse_payload(&payload, &name);
                 assert!(parsed.decision_request.is_some(), "{name}");
                 assert!(parsed.replayed.is_some(), "{name}");
+            }
+            "freezeReleaseManifest" => {
+                let parsed: FreezeReleaseManifestPayload = parse_payload(&payload, &name);
+                let manifest = parsed.release_manifest.expect("checked");
+                assert!(manifest.manifest_hash.is_some(), "{name}");
+                assert_eq!(parsed.replayed, Some(false), "{name}");
+            }
+            "beginDeployRun" => {
+                let parsed: BeginDeployRunPayload = parse_payload(&payload, &name);
+                let run = parsed.deploy_run.expect("checked");
+                // The plaintext fence token ships exactly once here.
+                assert!(run.fence_token.is_some(), "{name}");
+                assert!(run.fence_token_hash.is_some(), "{name}");
+            }
+            "renewDeployLease" => {
+                let parsed: RenewDeployLeasePayload = parse_payload(&payload, &name);
+                let _run = parsed.deploy_run.expect("checked");
+            }
+            "completeDeployRun" => {
+                let parsed: CompleteDeployRunPayload = parse_payload(&payload, &name);
+                let run = parsed.deploy_run.expect("checked");
+                assert_eq!(run.status.as_deref(), Some("pending_reconciliation"), "{name}");
+            }
+            "appendProviderDeployment" => {
+                let parsed: AppendProviderDeploymentPayload = parse_payload(&payload, &name);
+                assert!(parsed.provider_deployment.is_some(), "{name}");
+                assert_eq!(parsed.replayed, Some(false), "{name}");
+            }
+            "releaseManifest" => {
+                let parsed: Option<ReleaseManifest> = parse_payload(&payload, &name);
+                assert!(parsed.is_some(), "{name}");
+            }
+            "releaseManifestList" => {
+                let parsed: ReleaseManifestList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "releaseItemsByManifest" => {
+                let parsed: ReleaseItemList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "deployRunsByManifest" => {
+                let parsed: DeployRunList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+                // Deploy-run store rows never echo the plaintext fence
+                // token; only its hash is carried.
+                for run in parsed.deploy_run_list.unwrap_or_default() {
+                    assert!(run.fence_token.is_none(), "{name}");
+                    assert!(run.fence_token_hash.is_some(), "{name}");
+                }
             }
             other => panic!("fixture {name}: unhandled operation {other}"),
         }

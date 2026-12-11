@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "operation": "beginDeployRun",
+  "request": {
+    "manifestUuid": "man-1",
+    "expectedManifestHash": "abababababababababababababababababababababababababababababababab"
+  },
+  "data": {
+    "beginDeployRun": {
+      "deployRun": {
+        "partitionKey": "part-1",
+        "deployRunUuid": "dep-1",
+        "manifestUuid": "man-1",
+        "siteUuid": "site-1",
+        "targetUuid": "target-1",
+        "manifestHash": "abababababababababababababababababababababababababababababababab",
+        "status": "running",
+        "outcome": null,
+        "fenceTokenHash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "leaseSeconds": 600,
+        "leaseExpiresAt": "2026-12-10T01:00:00Z",
+        "startedBy": "agent-runtime-1",
+        "startedAt": "2026-12-10T00:00:00Z",
+        "completedAt": null,
+        "revision": 1,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z",
+        "fenceToken": "fence-token-plaintext-ships-once"
+      },
+      "replayed": false
+    }
+  }
+}

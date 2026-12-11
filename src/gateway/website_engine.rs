@@ -263,6 +263,229 @@ pub struct ImportBatch {
     pub updated_at: Option<String>,
 }
 
+/// Engine `ReleaseManifestType` (contract v0.4, E-06). A frozen,
+/// hash-deduped release proposal; `manifestHash` binds the exact
+/// item set for the human decision.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ReleaseManifest {
+    pub partition_key: Option<String>,
+    pub manifest_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub target_uuid: Option<String>,
+    pub title: Option<String>,
+    pub status: Option<String>,
+    pub manifest_hash: Option<String>,
+    pub item_count: Option<i64>,
+    pub frozen_by: Option<String>,
+    pub frozen_at: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `ReleaseManifestListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ReleaseManifestList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub release_manifest_list: Option<Vec<ReleaseManifest>>,
+}
+
+/// Engine `ReleaseItemType` — one exact-version binding of a frozen
+/// manifest.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ReleaseItem {
+    pub partition_key: Option<String>,
+    pub item_uuid: Option<String>,
+    pub manifest_uuid: Option<String>,
+    pub item_index: Option<i64>,
+    pub item_type: Option<String>,
+    pub subject_uuid: Option<String>,
+    pub subject_hash: Option<String>,
+    pub exact_version: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `ReleaseItemListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ReleaseItemList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub release_item_list: Option<Vec<ReleaseItem>>,
+}
+
+/// Engine `DeployRunType` — one fenced single-writer deploy claim.
+/// The plaintext fence token exists only in the `beginDeployRun`
+/// response; stored rows carry its SHA-256 hash.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct DeployRun {
+    pub partition_key: Option<String>,
+    pub deploy_run_uuid: Option<String>,
+    pub manifest_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub target_uuid: Option<String>,
+    pub manifest_hash: Option<String>,
+    pub status: Option<String>,
+    pub outcome: Option<String>,
+    pub evidence: Option<Value>,
+    pub fence_token: Option<String>,
+    pub fence_token_hash: Option<String>,
+    pub lease_seconds: Option<i64>,
+    pub lease_expires_at: Option<String>,
+    pub started_by: Option<String>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `DeployRunListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct DeployRunList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub deploy_run_list: Option<Vec<DeployRun>>,
+}
+
+/// Engine `ProviderDeploymentType`. The `signature` is the tenant
+/// HMAC over the canonical observation; the observation hash replays.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ProviderDeployment {
+    pub partition_key: Option<String>,
+    pub provider_uuid: Option<String>,
+    pub deploy_run_uuid: Option<String>,
+    pub observation_hash: Option<String>,
+    pub observation: Option<Value>,
+    pub signature: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Release integrity arguments (contract v0.4, E-06).
+// ---------------------------------------------------------------------------
+
+/// Engine release item shape rendered as one canonical JSON string
+/// per item: every item binds its exact version (subject uuid,
+/// 64-hex content hash, exact version string).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseItemBinding {
+    pub item_type: String,
+    pub subject_uuid: String,
+    pub subject_hash: String,
+    pub exact_version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FreezeReleaseManifestArgs {
+    pub site_uuid: String,
+    pub target_uuid: String,
+    pub title: String,
+    /// One canonical JSON string per item (engine contract:
+    /// `[JSONString]` entries with exact-version bindings).
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeginDeployRunArgs {
+    pub manifest_uuid: String,
+    pub expected_manifest_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenewDeployLeaseArgs {
+    pub deploy_run_uuid: String,
+    /// The plaintext fence token from the run's `beginDeployRun`
+    /// response; ships once, never logged or stored by this runtime.
+    pub fence_token: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompleteDeployRunArgs {
+    pub deploy_run_uuid: String,
+    pub fence_token: String,
+    /// One of the engine's `DEPLOY_OUTCOMES`: `completed`, `failed`,
+    /// `unknown`.
+    pub outcome: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Value>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppendProviderDeploymentArgs {
+    pub deploy_run_uuid: String,
+    pub fence_token: String,
+    /// The provider observation as a JSON string; its HMAC is the
+    /// signature, so an unsigned callback can never be recorded.
+    pub observation: String,
+    pub signature: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeployRunsByManifestArgs {
+    pub manifest_uuid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseItemsByManifestArgs {
+    pub manifest_uuid: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseManifestQueryArgs {
+    pub manifest_uuid: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseManifestListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
 // ---------------------------------------------------------------------------
 // Typed argument structs (engine mutation Arguments classes).
 // ---------------------------------------------------------------------------
@@ -609,6 +832,50 @@ pub struct RequestContentReviewPayload {
     pub replayed: Option<bool>,
     pub error: Option<EngineErrorPayload>,
 }
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FreezeReleaseManifestPayload {
+    pub release_manifest: Option<ReleaseManifest>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BeginDeployRunPayload {
+    pub deploy_run: Option<DeployRun>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenewDeployLeasePayload {
+    pub deploy_run: Option<DeployRun>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CompleteDeployRunPayload {
+    pub deploy_run: Option<DeployRun>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppendProviderDeploymentPayload {
+    pub provider_deployment: Option<ProviderDeployment>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReleaseManifestQueryPayload {
+    pub release_manifest: Option<ReleaseManifest>,
+    pub error: Option<EngineErrorPayload>,
+}
 // ---------------------------------------------------------------------------
 // Static GraphQL documents (compile-time contract spelling).
 // ---------------------------------------------------------------------------
@@ -724,6 +991,60 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             "query DecisionRequestList($status: String, $pageNumber: Int, $limit: Int) {",
             " decisionRequestList(status: $status, pageNumber: $pageNumber, limit: $limit)",
             " { pageSize pageNumber total decisionRequestList { partitionKey requestUuid siteUuid subjectType subjectUuid subjectHash requestType requestedBy status resolvedDecisionUuid revision } }",
+            "}"
+        ),
+        ("freezeReleaseManifest", "FreezeReleaseManifest") => concat!(
+            "mutation FreezeReleaseManifest($siteUuid: String!, $targetUuid: String!, $title: String!, $items: [String]!) {",
+            " freezeReleaseManifest(siteUuid: $siteUuid, targetUuid: $targetUuid, title: $title, items: $items)",
+            " { releaseManifest { partitionKey manifestUuid siteUuid targetUuid title status manifestHash itemCount frozenBy frozenAt revision } replayed error { code message } }",
+            "}"
+        ),
+        ("beginDeployRun", "BeginDeployRun") => concat!(
+            "mutation BeginDeployRun($manifestUuid: ID!, $expectedManifestHash: String!) {",
+            " beginDeployRun(manifestUuid: $manifestUuid, expectedManifestHash: $expectedManifestHash)",
+            " { deployRun { partitionKey deployRunUuid manifestUuid siteUuid targetUuid manifestHash status outcome evidence fenceToken fenceTokenHash leaseSeconds leaseExpiresAt startedBy startedAt completedAt revision } replayed error { code message } }",
+            "}"
+        ),
+        ("renewDeployLease", "RenewDeployLease") => concat!(
+            "mutation RenewDeployLease($deployRunUuid: ID!, $fenceToken: String!) {",
+            " renewDeployLease(deployRunUuid: $deployRunUuid, fenceToken: $fenceToken)",
+            " { deployRun { partitionKey deployRunUuid manifestUuid siteUuid targetUuid manifestHash status outcome evidence fenceTokenHash leaseSeconds leaseExpiresAt startedBy startedAt completedAt revision } error { code message } }",
+            "}"
+        ),
+        ("completeDeployRun", "CompleteDeployRun") => concat!(
+            "mutation CompleteDeployRun($deployRunUuid: ID!, $fenceToken: String!, $outcome: String!, $evidence: JSONString) {",
+            " completeDeployRun(deployRunUuid: $deployRunUuid, fenceToken: $fenceToken, outcome: $outcome, evidence: $evidence)",
+            " { deployRun { partitionKey deployRunUuid manifestUuid siteUuid targetUuid manifestHash status outcome evidence fenceTokenHash leaseSeconds leaseExpiresAt startedBy startedAt completedAt revision } error { code message } }",
+            "}"
+        ),
+        ("appendProviderDeployment", "AppendProviderDeployment") => concat!(
+            "mutation AppendProviderDeployment($deployRunUuid: ID!, $fenceToken: String!, $observation: JSONString!, $signature: String!) {",
+            " appendProviderDeployment(deployRunUuid: $deployRunUuid, fenceToken: $fenceToken, observation: $observation, signature: $signature)",
+            " { providerDeployment { partitionKey providerUuid deployRunUuid observationHash observation signature revision } replayed error { code message } }",
+            "}"
+        ),
+        ("releaseManifest", "ReleaseManifest") => concat!(
+            "query ReleaseManifest($manifestUuid: ID!) {",
+            " releaseManifest(manifestUuid: $manifestUuid)",
+            " { releaseManifest { partitionKey manifestUuid siteUuid targetUuid title status manifestHash itemCount frozenBy frozenAt revision } }",
+            "}"
+        ),
+        ("releaseManifestList", "ReleaseManifestList") => concat!(
+            "query ReleaseManifestList($status: String, $pageNumber: Int, $limit: Int) {",
+            " releaseManifestList(status: $status, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total releaseManifestList { partitionKey manifestUuid siteUuid targetUuid title status manifestHash itemCount frozenBy frozenAt revision } }",
+            "}"
+        ),
+        ("releaseItemsByManifest", "ReleaseItemsByManifest") => concat!(
+            "query ReleaseItemsByManifest($manifestUuid: ID!, $pageNumber: Int, $limit: Int) {",
+            " releaseItemsByManifest(manifestUuid: $manifestUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total releaseItemList { partitionKey itemUuid manifestUuid itemIndex itemType subjectUuid subjectHash exactVersion revision } }",
+            "}"
+        ),
+        ("deployRunsByManifest", "DeployRunsByManifest") => concat!(
+            "query DeployRunsByManifest($manifestUuid: ID!, $pageNumber: Int, $limit: Int) {",
+            " deployRunsByManifest(manifestUuid: $manifestUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total deployRunList { partitionKey deployRunUuid manifestUuid siteUuid targetUuid manifestHash status outcome evidence fenceTokenHash leaseSeconds leaseExpiresAt startedBy startedAt completedAt revision } }",
             "}"
         ),
         _ => return None,
@@ -1073,6 +1394,147 @@ impl WebsiteEngineClient {
             Some(error) => Err(error.into_wms_error()),
             None => Ok((payload.decision_request, payload.replayed.unwrap_or(false))),
         }
+    }
+
+    // -- release integrity operations (contract v0.4, E-06) --------------
+
+    /// Freeze one release manifest. A same-content retry replays the
+    /// stored manifest; an edited item set freezes to a different
+    /// content hash, which implicitly invalidates any prior approval.
+    pub async fn freeze_release_manifest(
+        &self,
+        args: FreezeReleaseManifestArgs,
+    ) -> Result<(Option<ReleaseManifest>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<FreezeReleaseManifestPayload>(
+                "freezeReleaseManifest",
+                "FreezeReleaseManifest",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.release_manifest, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    /// `Ok((deploy_run, replayed))`. On the first claim the run row
+    /// carries the plaintext fence token exactly once; every later
+    /// response (a replayed claim) has it absent.
+    pub async fn begin_deploy_run(
+        &self,
+        args: BeginDeployRunArgs,
+    ) -> Result<(Option<DeployRun>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<BeginDeployRunPayload>("beginDeployRun", "BeginDeployRun", variables)
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.deploy_run, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    pub async fn renew_deploy_lease(
+        &self,
+        args: RenewDeployLeaseArgs,
+    ) -> Result<Option<DeployRun>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<RenewDeployLeasePayload>("renewDeployLease", "RenewDeployLease", variables)
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok(payload.deploy_run),
+        }
+    }
+
+    /// A fenced outcome write. `unknown` (or a valid worker past its
+    /// lease) parks the run in `pending_reconciliation`; the engine
+    /// never auto-marks a deploy failed.
+    pub async fn complete_deploy_run(
+        &self,
+        args: CompleteDeployRunArgs,
+    ) -> Result<Option<DeployRun>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<CompleteDeployRunPayload>("completeDeployRun", "CompleteDeployRun", variables)
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok(payload.deploy_run),
+        }
+    }
+
+    /// Append one HMAC-signed provider observation. The engine
+    /// verifies the signature against the tenant HMAC secret before
+    /// storing; an identical observation hash replays the row.
+    pub async fn append_provider_deployment(
+        &self,
+        args: AppendProviderDeploymentArgs,
+    ) -> Result<(Option<ProviderDeployment>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<AppendProviderDeploymentPayload>(
+                "appendProviderDeployment",
+                "AppendProviderDeployment",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((
+                payload.provider_deployment,
+                payload.replayed.unwrap_or(false),
+            )),
+        }
+    }
+
+    pub async fn release_manifest(
+        &self,
+        args: ReleaseManifestQueryArgs,
+    ) -> Result<Option<ReleaseManifest>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<Option<ReleaseManifest>>("releaseManifest", "ReleaseManifest", variables)
+            .await?;
+        Ok(payload)
+    }
+
+    pub async fn release_manifest_list(
+        &self,
+        args: ReleaseManifestListArgs,
+    ) -> Result<ReleaseManifestList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<ReleaseManifestList>("releaseManifestList", "ReleaseManifestList", variables)
+            .await
+    }
+
+    pub async fn release_items_by_manifest(
+        &self,
+        args: ReleaseItemsByManifestArgs,
+    ) -> Result<ReleaseItemList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<ReleaseItemList>(
+            "releaseItemsByManifest",
+            "ReleaseItemsByManifest",
+            variables,
+        )
+        .await
+    }
+
+    pub async fn deploy_runs_by_manifest(
+        &self,
+        args: DeployRunsByManifestArgs,
+    ) -> Result<DeployRunList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<DeployRunList>(
+            "deployRunsByManifest",
+            "DeployRunsByManifest",
+            variables,
+        )
+        .await
     }
 
     // `recordContentDecision` is intentionally NOT exposed as a

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "operation": "renewDeployLease",
+  "request": {
+    "deployRunUuid": "dep-1",
+    "fenceToken": "fence-1"
+  },
+  "data": {
+    "renewDeployLease": {
+      "deployRun": {
+        "partitionKey": "part-1",
+        "deployRunUuid": "dep-1",
+        "manifestUuid": "man-1",
+        "siteUuid": "site-1",
+        "targetUuid": "target-1",
+        "manifestHash": "abababababababababababababababababababababababababababababababab",
+        "status": "running",
+        "outcome": null,
+        "fenceTokenHash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "leaseSeconds": 600,
+        "leaseExpiresAt": "2026-12-10T01:10:00Z",
+        "startedBy": "agent-runtime-1",
+        "startedAt": "2026-12-10T00:00:00Z",
+        "completedAt": null,
+        "revision": 2,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z"
+      }
+    }
+  }
+}

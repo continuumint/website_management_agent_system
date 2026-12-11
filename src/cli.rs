@@ -210,6 +210,7 @@ fn build_runtime(cli: &Cli) -> Result<Runtime, WmsError> {
                     drop_receipt_lookup: names.contains(&"drop_receipt_lookup"),
                     reject_intake: names.contains(&"reject_intake"),
                     expire_sessions: names.contains(&"expire_sessions"),
+                    expire_leases: names.contains(&"expire_leases"),
                 });
             }
             let orchestrator = AssistantOrchestrator::new(engines.clone(), policy.clone())

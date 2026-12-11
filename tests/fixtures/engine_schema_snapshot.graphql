@@ -1,5 +1,6 @@
 # Pinned contract artifact: engine-side GraphQL schema snapshot (contract check).
-# Pinned at engine commit a2cc5361 (contract v0.3); SHA256 of the snapshot body below: 20fdc02e52d6976cb7089894092830dd960bd877060ba759eebb846c8691fdf5.
+# Pinned at engine commit df26a580 (contract v0.4); SHA256 of the snapshot body below: ea9bd0baabc4b7bd70e1eee4838e48fbc6a346fe29e928d53c81185f11513951.
+# Prior pin: engine commit a2cc5361 (contract v0.3); SHA256 20fdc02e52d6976cb7089894092830dd960bd877060ba759eebb846c8691fdf5.
 # Prior pin: engine commit 11206a95 (contract v0.2); SHA256 216015030e9f5f3e3917536517dd33210c67e8a8e8180d85d7251cfda545ff64.
 # Prior pin: engine commit b325cc40 (contract v0.2); SHA256 d7e2d7045647889568a210b47175ec9d3c9e6f1c26ab02516e7d9b4b14be2c8c.
 # Prior pin: engine commit 86907898; SHA256 ce5c3729811543614cc67aee36bdee01b02bb3106857e4956e92dac874934c7c.
@@ -292,6 +293,99 @@ type DecisionRequestListType {
   decisionRequestList: [DecisionRequestType]
 }
 
+type ReleaseManifestType {
+  partitionKey: String
+  manifestUuid: String
+  siteUuid: String
+  targetUuid: String
+  title: String
+  status: String
+  manifestHash: String
+  itemCount: Int
+  frozenBy: String
+  frozenAt: DateTime
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type ReleaseManifestListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  releaseManifestList: [ReleaseManifestType]
+}
+
+type ReleaseItemType {
+  partitionKey: String
+  itemUuid: String
+  manifestUuid: String
+  itemIndex: Int
+  itemType: String
+  subjectUuid: String
+  subjectHash: String
+  exactVersion: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type ReleaseItemListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  releaseItemList: [ReleaseItemType]
+}
+
+type DeployRunType {
+  partitionKey: String
+  deployRunUuid: String
+  manifestUuid: String
+  siteUuid: String
+  targetUuid: String
+  manifestHash: String
+  status: String
+  outcome: String
+  evidence: JSONString
+  fenceToken: String
+  fenceTokenHash: String
+  leaseSeconds: Int
+  leaseExpiresAt: DateTime
+  startedBy: String
+  startedAt: DateTime
+  completedAt: DateTime
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type DeployRunListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  deployRunList: [DeployRunType]
+}
+
+type ProviderDeploymentType {
+  partitionKey: String
+  providerUuid: String
+  deployRunUuid: String
+  observationHash: String
+  observation: JSONString
+  signature: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
 type Query {
   ping: String
   siteReadiness(siteId: ID!): SiteReadinessType
@@ -306,6 +400,10 @@ type Query {
   contentDocumentList(siteUuid: String, documentType: String, pageNumber: Int, limit: Int): ContentDocumentListType
   contentDocumentVersionsByDocument(documentUuid: ID!, pageNumber: Int, limit: Int): ContentVersionListType
   decisionRequestList(status: String, pageNumber: Int, limit: Int): DecisionRequestListType
+  releaseManifest(manifestUuid: ID!): ReleaseManifestType
+  releaseManifestList(status: String, pageNumber: Int, limit: Int): ReleaseManifestListType
+  releaseItemsByManifest(manifestUuid: ID!, pageNumber: Int, limit: Int): ReleaseItemListType
+  deployRunsByManifest(manifestUuid: ID!, pageNumber: Int, limit: Int): DeployRunListType
 }
 
 type Mutations {
@@ -323,6 +421,11 @@ type Mutations {
   importShadowContent(documents: [JSONString]!, pinnedCommit: String!, siteUuid: String!, sourceHash: String!, sourceRef: String, sourceType: String): ImportShadowContent
   requestContentReview(requestType: String, subjectType: String, subjectUuid: String!): RequestContentReview
   recordContentDecision(action: String!, approvedBy: String, destination: String, expectedRevision: Int, requestUuid: String!, subjectHash: String!): RecordContentDecision
+  freezeReleaseManifest(items: [String]!, siteUuid: String!, targetUuid: String!, title: String!): FreezeReleaseManifest
+  beginDeployRun(expectedManifestHash: String!, manifestUuid: ID!): BeginDeployRun
+  renewDeployLease(deployRunUuid: ID!, fenceToken: String!): RenewDeployLease
+  completeDeployRun(deployRunUuid: ID!, evidence: JSONString, fenceToken: String!, outcome: String!): CompleteDeployRun
+  appendProviderDeployment(deployRunUuid: ID!, fenceToken: String!, observation: JSONString!, signature: String!): AppendProviderDeployment
 }
 
 type CreateTenant {
@@ -483,4 +586,32 @@ type ApprovalDecisionType {
   createdAt: DateTime
   updatedBy: String
   updatedAt: DateTime
+}
+
+type FreezeReleaseManifest {
+  releaseManifest: ReleaseManifestType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type BeginDeployRun {
+  deployRun: DeployRunType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type RenewDeployLease {
+  deployRun: DeployRunType
+  error: EngineErrorType
+}
+
+type CompleteDeployRun {
+  deployRun: DeployRunType
+  error: EngineErrorType
+}
+
+type AppendProviderDeployment {
+  providerDeployment: ProviderDeploymentType
+  replayed: Boolean
+  error: EngineErrorType
 }

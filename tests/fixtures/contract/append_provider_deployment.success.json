@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "operation": "appendProviderDeployment",
+  "request": {
+    "deployRunUuid": "dep-1",
+    "fenceToken": "fence-1",
+    "observation": "{\"commit\":\"deadbeef\"}",
+    "signature": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "data": {
+    "appendProviderDeployment": {
+      "providerDeployment": {
+        "partitionKey": "part-1",
+        "providerUuid": "prd-1",
+        "deployRunUuid": "dep-1",
+        "observationHash": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+        "observation": "{\"commit\":\"deadbeef\"}",
+        "signature": "1111111111111111111111111111111111111111111111111111111111111111",
+        "revision": 1,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z"
+      },
+      "replayed": false
+    }
+  }
+}

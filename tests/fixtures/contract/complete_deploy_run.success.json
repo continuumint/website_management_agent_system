@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "operation": "completeDeployRun",
+  "request": {
+    "deployRunUuid": "dep-1",
+    "fenceToken": "fence-1",
+    "outcome": "unknown",
+    "evidence": "{\"lease_expired\":true}"
+  },
+  "data": {
+    "completeDeployRun": {
+      "deployRun": {
+        "partitionKey": "part-1",
+        "deployRunUuid": "dep-1",
+        "manifestUuid": "man-1",
+        "siteUuid": "site-1",
+        "targetUuid": "target-1",
+        "manifestHash": "abababababababababababababababababababababababababababababababab",
+        "status": "pending_reconciliation",
+        "outcome": null,
+        "fenceTokenHash": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "leaseSeconds": 600,
+        "leaseExpiresAt": "2026-12-10T01:00:00Z",
+        "startedBy": "agent-runtime-1",
+        "startedAt": "2026-12-10T00:00:00Z",
+        "completedAt": null,
+        "revision": 2,
+        "createdBy": "someone",
+        "createdAt": "2026-12-10T00:00:00Z",
+        "updatedBy": "someone",
+        "updatedAt": "2026-12-10T00:00:00Z",
+        "evidence": {
+          "claimed_outcome": "completed",
+          "lease_expired": true
+        }
+      }
+    }
+  }
+}
