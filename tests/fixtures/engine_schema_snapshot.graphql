@@ -1,0 +1,303 @@
+# Pinned contract artifact: engine-side GraphQL schema snapshot (contract check).
+# Pinned at engine commit 86907898; SHA256 of the snapshot body below: ce5c3729811543614cc67aee36bdee01b02bb3106857e4956e92dac874934c7c.
+# Do not edit: re-copy from website_management_engine/schema_snapshot.graphql at the pinned commit.
+# website_management_engine GraphQL schema snapshot (S0-2)
+# Frozen phase 0-1 contract surface:
+#   mutations: createTenant, createSite, putAssistantConfigVersion,
+#     activateAssistantConfig, createAssistantSession,
+#     expireAssistantSession, prepareLeadHandoff,
+#     recordLeadHandoffOutcome, reconcileLeadHandoff
+#   structured error payloads: error { code message } with codes
+#     FORBIDDEN, STALE_SUBJECT, CONFLICT, PENDING_RECONCILIATION
+#     (+ snapshot codes TENANT_SCOPE_INVALID, REVISION_CONFLICT,
+#     INVALID_TRANSITION, TENANT_SECRET_REQUIRED)
+# CLI exit codes: 0 success, 1 failure, 2 blocked on review,
+#   3 pending approval, 4 pending reconciliation.
+# Regenerate: python scripts/export_graphql_schema.py
+schema {
+  query: Query
+  mutation: Mutations
+}
+
+type SiteType {
+  partitionKey: String
+  tenantUuid: String
+  siteUuid: String
+  origin: String
+  allowedLocales: [String]
+  sourceLocale: String
+  authorityMode: String
+  activeConfigVersionUuid: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+  activeAssistantConfigVersion: JSONString
+}
+
+"""
+The `DateTime` scalar type represents a DateTime
+value as specified by
+[iso8601](https://en.wikipedia.org/wiki/ISO_8601).
+"""
+scalar DateTime
+
+"""
+Allows use of a JSON String for input / output from the GraphQL schema.
+
+Use of this type is *not recommended* as you lose the benefits of having a defined, static
+schema (one of the key benefits of GraphQL).
+"""
+scalar JSONString
+
+type SiteListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  siteList: [SiteType]
+}
+
+type AssistantConfigVersionType {
+  partitionKey: String
+  configVersionUuid: String
+  siteUuid: String
+  versionNo: Int
+  status: String
+  knowledgeScope: JSONString
+  allowedLeadFields: [String]
+  allowedTools: [String]
+  disclosure: JSONString
+  consentPolicyVersion: String
+  modelProvider: String
+  modelName: String
+  modelTermsVersion: String
+  sessionExpiryPolicy: JSONString
+  approvedAt: DateTime
+  approvedBy: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type AssistantConfigVersionListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  assistantConfigVersionList: [AssistantConfigVersionType]
+}
+
+type MarketingConnectionType {
+  partitionKey: String
+  connectionUuid: String
+  siteUuid: String
+  mappedEndpoint: String
+  mappedPartition: String
+  contractVersion: String
+  allowedOperations: [String]
+  readinessEvidence: JSONString
+  status: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type MarketingConnectionListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  marketingConnectionList: [MarketingConnectionType]
+}
+
+"""
+Exactly the plan §4.1 attributes plus identity/recovery columns.
+
+No contact-PII field exists here by construction (E-PII-01).
+"""
+type LeadHandoffType {
+  partitionKey: String
+  handoffUuid: String
+  sessionUuid: String
+  siteUuid: String
+  marketingConnectionUuid: String
+  submissionKey: String
+  confirmedPayloadHmac: String
+  consentPolicyVersion: String
+  remoteReceiptReference: String
+  recoveryState: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type LeadHandoffListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  leadHandoffList: [LeadHandoffType]
+}
+
+type StateTransitionListType {
+  pageSize: Int
+  pageNumber: Int
+  total: Int
+  stateTransitionList: [StateTransitionType]
+}
+
+type StateTransitionType {
+  partitionKey: String
+  transitionUuid: String
+  siteUuid: String
+  entityType: String
+  entityUuid: String
+  fromState: String
+  toState: String
+  trigger: String
+  actorKind: String
+  actorPrincipal: String
+  correlationId: String
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+"""A structured mutation failure surfaced as a payload field."""
+type EngineErrorType {
+  code: ErrorCode!
+  message: String!
+}
+
+"""An enumeration."""
+enum ErrorCode {
+  FORBIDDEN
+  STALE_SUBJECT
+  CONFLICT
+  PENDING_RECONCILIATION
+  TENANT_SCOPE_INVALID
+  REVISION_CONFLICT
+  INVALID_TRANSITION
+  TENANT_SECRET_REQUIRED
+}
+
+type Query {
+  ping: String
+  site(siteUuid: String): SiteType
+  siteList(pageNumber: Int, limit: Int, origin: String, authorityMode: String): SiteListType
+  assistantConfigVersionsBySite(siteUuid: String, status: String, pageNumber: Int, limit: Int): AssistantConfigVersionListType
+  marketingConnectionsBySite(siteUuid: String, status: String, pageNumber: Int, limit: Int): MarketingConnectionListType
+  leadHandoff(handoffUuid: String): LeadHandoffType
+  leadHandoffList(recoveryState: String, sessionUuid: String, siteUuid: String, pageNumber: Int, limit: Int): LeadHandoffListType
+  stateTransitionsBySubject(entityType: String, entityUuid: String, pageNumber: Int, limit: Int): StateTransitionListType
+}
+
+type Mutations {
+  createTenant(hmacSecretRef: String!, status: String, tenantName: String!): CreateTenant
+  createSite(allowedLocales: [String], authorityMode: String, origin: String!, sourceLocale: String): CreateSite
+  putAssistantConfigVersion(allowedLeadFields: [String], allowedTools: [String], consentPolicyVersion: String!, disclosure: GenericScalar, knowledgeScope: GenericScalar, modelName: String!, modelProvider: String!, modelTermsVersion: String!, sessionExpiryPolicy: GenericScalar, siteUuid: String!): PutAssistantConfigVersion
+  activateAssistantConfig(configVersionUuid: String!, expectedRevision: Int, siteUuid: String!): ActivateAssistantConfig
+  createAssistantSession(siteUuid: String!, token: String!): CreateAssistantSession
+  expireAssistantSession(expectedRevision: Int, sessionUuid: String!): ExpireAssistantSession
+  prepareLeadHandoff(confirmedPayload: GenericScalar!, consentPolicyVersion: String!, submissionKey: String, token: String!): PrepareLeadHandoff
+  recordLeadHandoffOutcome(expectedRevision: Int, handoffUuid: String!, outcome: String!, remoteReceiptReference: String): RecordLeadHandoffOutcome
+  reconcileLeadHandoff(expectedRevision: Int, handoffUuid: String!, receiptFound: Boolean, remoteReceiptReference: String): ReconcileLeadHandoff
+}
+
+type CreateTenant {
+  tenant: TenantType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type TenantType {
+  partitionKey: String
+  tenantUuid: String
+  tenantName: String
+  gatewayEndpointId: String
+  gatewayPartId: String
+  status: String
+  hmacSecretRef: String
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type CreateSite {
+  site: SiteType
+  error: EngineErrorType
+}
+
+type PutAssistantConfigVersion {
+  assistantConfigVersion: AssistantConfigVersionType
+  error: EngineErrorType
+}
+
+"""
+The `GenericScalar` scalar type represents a generic
+GraphQL scalar value that could be:
+String, Boolean, Int, Float, List or Object.
+"""
+scalar GenericScalar
+
+type ActivateAssistantConfig {
+  site: SiteType
+  assistantConfigVersion: AssistantConfigVersionType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type CreateAssistantSession {
+  assistantSession: AssistantSessionType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type AssistantSessionType {
+  partitionKey: String
+  sessionUuid: String
+  siteUuid: String
+  configVersionUuid: String
+  tokenHash: String
+  ownerPrincipal: String
+  status: String
+  expiresAt: DateTime
+  expiredAt: DateTime
+  boundedTaskRefs: JSONString
+  revision: Int
+  createdBy: String
+  createdAt: DateTime
+  updatedBy: String
+  updatedAt: DateTime
+}
+
+type ExpireAssistantSession {
+  assistantSession: AssistantSessionType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type PrepareLeadHandoff {
+  leadHandoff: LeadHandoffType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type RecordLeadHandoffOutcome {
+  leadHandoff: LeadHandoffType
+  replayed: Boolean
+  error: EngineErrorType
+}
+
+type ReconcileLeadHandoff {
+  leadHandoff: LeadHandoffType
+  replayed: Boolean
+  error: EngineErrorType
+}

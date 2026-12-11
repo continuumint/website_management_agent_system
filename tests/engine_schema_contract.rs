@@ -1,0 +1,364 @@
+//! Engine-schema contract check (frozen phase 0-1 contract, §0).
+//!
+//! The client must not hand-mirror the engine's GraphQL surface. This
+//! module parses the pinned schema snapshot (`tests/fixtures/
+//! engine_schema_snapshot.graphql`, byte-verified against the engine
+//! snapshot at commit `86907898`) and mechanically proves:
+//!
+//! - the pinned artifact's pin header and body SHA256,
+//! - that every frozen mutation and the `leadHandoff` query exist in
+//!   the parsed SDL with exactly matching casing, plus the contract
+//!   error codes on the engine's `ErrorCode` enum,
+//! - that every offline contract fixture's operation name, request
+//!   variable names, and mutation payload class cross-check against
+//!   the parsed SDL (mismatches denied).
+//!
+//! Offline only: no network, no engine process — just SDL text.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use graphql_parser::schema::{parse_schema, Definition, Document, Type, TypeDefinition};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+/// The pinned artifact's header block (3 leading comment lines).
+const PIN_HEADER_LINES: usize = 3;
+const ENGINE_COMMIT: &str = "86907898";
+/// SHA256 prefix of the unpinned engine snapshot body (frozen contract).
+const SNAPSHOT_SHA256_PREFIX: &str = "ce5c372981154361";
+/// Full SHA256 of the pinned body for the byte-strict integrity check.
+const SNAPSHOT_SHA256: &str = "ce5c3729811543614cc67aee36bdee01b02bb3106857e4956e92dac874934c7c";
+
+/// The frozen operation surface: nine mutations plus the lead-handoff query.
+const FROZEN_MUTATIONS: [&str; 9] = [
+    "createTenant",
+    "createSite",
+    "putAssistantConfigVersion",
+    "activateAssistantConfig",
+    "createAssistantSession",
+    "expireAssistantSession",
+    "prepareLeadHandoff",
+    "recordLeadHandoffOutcome",
+    "reconcileLeadHandoff",
+];
+const FROZEN_QUERIES: [&str; 1] = ["leadHandoff"];
+/// Contract error codes the client must be able to surface (§0).
+const CONTRACT_ERROR_CODES: [&str; 4] = [
+    "FORBIDDEN",
+    "STALE_SUBJECT",
+    "CONFLICT",
+    "PENDING_RECONCILIATION",
+];
+
+/// Engine root type names in the pinned SDL (graphene export).
+const QUERY_ROOT: &str = "Query";
+const MUTATION_ROOT: &str = "Mutations";
+const ERROR_CODE_ENUM: &str = "ErrorCode";
+
+fn pinned_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engine_schema_snapshot.graphql")
+}
+
+fn fixtures_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract")
+}
+
+/// Byte offset where the snapshot body starts (after the pin header).
+fn pin_body_offset(text: &str) -> usize {
+    text.match_indices('\n')
+        .nth(PIN_HEADER_LINES - 1)
+        .map(|(i, _)| i + 1)
+        .unwrap_or_else(|| panic!("pinned artifact: pin header incomplete"))
+}
+
+fn read_pinned_text() -> String {
+    let raw = std::fs::read(pinned_path()).expect("pinned schema snapshot artifact");
+    String::from_utf8(raw).expect("pinned schema snapshot artifact is UTF-8")
+}
+
+#[test]
+fn pinned_snapshot_artifact_is_intact() {
+    let text = read_pinned_text();
+    let header = text
+        .split('\n')
+        .take(PIN_HEADER_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        header.contains(ENGINE_COMMIT),
+        "pinned artifact: pin header must record engine commit {ENGINE_COMMIT}: {header}"
+    );
+    assert!(
+        header.contains(SNAPSHOT_SHA256_PREFIX),
+        "pinned artifact: pin header must record snapshot SHA256 prefix {SNAPSHOT_SHA256_PREFIX}"
+    );
+
+    // Byte-strict: the body below the pin header must hash exactly to
+    // the frozen engine snapshot, so any edit or regenerated snapshot
+    // drift fails before the SDL is even parsed.
+    let body = &text[pin_body_offset(&text)..];
+    let digest = Sha256::digest(body.as_bytes());
+    assert_eq!(
+        hex::encode(digest),
+        SNAPSHOT_SHA256,
+        "pinned artifact: body drifted from the frozen engine snapshot {ENGINE_COMMIT}"
+    );
+}
+
+/// The SDL facts the client cares about: field name → argument names
+/// for each root type, enum variants, and field return types.
+#[derive(Debug, Default)]
+struct PinnedSdl {
+    roots: BTreeMap<String, Vec<(String, Vec<String>, String)>>,
+    enums: BTreeMap<String, Vec<String>>,
+}
+
+impl PinnedSdl {
+    fn fields(&self, root: &str) -> &Vec<(String, Vec<String>, String)> {
+        self.roots
+            .get(root)
+            .unwrap_or_else(|| panic!("pinned SDL: root type {root:?} missing"))
+    }
+
+    fn field_args(&self, root: &str, name: &str) -> Option<&Vec<String>> {
+        if !self.fields(root).iter().any(|(field, _, _)| field == name) {
+            return None;
+        }
+        self.fields(root)
+            .iter()
+            .find(|(field, _, _)| field == name)
+            .map(|(_, args, _)| args)
+    }
+
+    fn field_return(&self, root: &str, name: &str) -> Option<String> {
+        self.fields(root)
+            .iter()
+            .find(|(field, _, _)| field == name)
+            .map(|(_, _, returns)| returns.clone())
+    }
+}
+
+fn named_type<'a>(field_type: &Type<'a, &'a str>) -> String {
+    match field_type {
+        Type::NamedType(name) => (*name).to_string(),
+        Type::NonNullType(inner) => named_type(inner.as_ref()),
+        Type::ListType(inner) => named_type(inner.as_ref()),
+    }
+}
+
+fn parse_pinned() -> PinnedSdl {
+    let text = read_pinned_text();
+    let document: Document<&str> =
+        parse_schema(&text).unwrap_or_else(|error| panic!("pinned SDL: does not parse: {error}"));
+
+    let mut sdl = PinnedSdl::default();
+    for definition in &document.definitions {
+        match definition {
+            Definition::SchemaDefinition(schema) => {
+                assert_eq!(
+                    schema.query.as_deref(),
+                    Some(QUERY_ROOT),
+                    "pinned SDL: query root"
+                );
+                assert_eq!(
+                    schema.mutation.as_deref(),
+                    Some(MUTATION_ROOT),
+                    "pinned SDL: mutation root"
+                );
+            }
+            Definition::TypeDefinition(TypeDefinition::Object(object)) => match object.name {
+                QUERY_ROOT | MUTATION_ROOT => {
+                    let fields = object
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            (
+                                field.name.to_string(),
+                                field.arguments.iter().map(|arg| arg.name.to_string()).collect(),
+                                named_type(&field.field_type),
+                            )
+                        })
+                        .collect();
+                    sdl.roots.insert(object.name.to_string(), fields);
+                }
+                _ => {}
+            },
+            Definition::TypeDefinition(TypeDefinition::Enum(enum_type)) => {
+                sdl.enums.insert(
+                    enum_type.name.to_string(),
+                    enum_type
+                        .values
+                        .iter()
+                        .map(|value| value.name.to_string())
+                        .collect(),
+                );
+            }
+            _ => {}
+        }
+    }
+    sdl
+}
+
+#[test]
+fn frozen_operation_surface_matches_the_pinned_sdl() {
+    let sdl = parse_pinned();
+
+    for root in [MUTATION_ROOT, QUERY_ROOT] {
+        let fields = sdl.fields(root);
+        assert!(
+            !fields.is_empty(),
+            "pinned SDL: root type {root:?} has no fields"
+        );
+    }
+
+    for root in [MUTATION_ROOT, QUERY_ROOT] {
+        let frozen: &[&str] = if root == MUTATION_ROOT {
+            FROZEN_MUTATIONS.as_slice()
+        } else {
+            FROZEN_QUERIES.as_slice()
+        };
+        for name in frozen {
+            // Exact casing: only a byte-identical field name counts.
+            assert!(
+                sdl.field_args(root, name).is_some(),
+                "pinned SDL: frozen operation {name} missing from {root} (must match casing exactly)"
+            );
+            // And no near-miss casing may pair with it.
+            let near = sdl
+                .fields(root)
+                .iter()
+                .filter(|(field, _, _)| field.eq_ignore_ascii_case(name))
+                .count();
+            assert_eq!(
+                near, 1,
+                "pinned SDL: operation {name} casing in {root} drifted (near-case matches: {near})"
+            );
+        }
+    }
+
+    let code_variants = sdl
+        .enums
+        .get(ERROR_CODE_ENUM)
+        .unwrap_or_else(|| panic!("pinned SDL: missing {ERROR_CODE_ENUM} enum"));
+    for code in CONTRACT_ERROR_CODES {
+        assert!(
+            code_variants.iter().any(|variant| variant == code),
+            "pinned SDL: contract error code {code} missing from {ERROR_CODE_ENUM}"
+        );
+    }
+
+    // Every mutation of the frozen surface returns a payload class,
+    // so fixture payload keys can cross-check against it.
+    for name in FROZEN_MUTATIONS {
+        let returns = sdl
+            .field_return(MUTATION_ROOT, name)
+            .unwrap_or_else(|| panic!("pinned SDL: {name} return type"));
+        assert!(
+            !returns.is_empty(),
+            "pinned SDL: {name} has an empty return type"
+        );
+    }
+}
+
+/// The PascalCase payload class for an operation, as the engine's
+/// graphene schema exposes it (same convention as contract_fixtures).
+fn pascal(operation: &str) -> String {
+    let mut chars = operation.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+#[test]
+fn every_contract_fixture_cross_checks_against_the_pinned_sdl() {
+    let sdl = parse_pinned();
+    let dir = fixtures_dir();
+    let entries = std::fs::read_dir(&dir).expect("fixture directory");
+    let mut count = 0;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let fixture: Value = serde_json::from_slice(&std::fs::read(&path).expect("fixture file"))
+            .unwrap_or_else(|error| panic!("fixture {name}: invalid JSON: {error}"));
+        let operation = fixture
+            .get("operation")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("fixture {name}: missing operation name"))
+            .to_string();
+
+        // Marketing fixture-only intake names (kickoff §4.3: awaiting
+        // the accepted contract; see contract_fixtures.rs). They are
+        // engine-side namespaced, not part of the website-engine SDL.
+        if operation == wms::marketing::OFFLINE_FIXTURE_INTAKE_OPERATION
+            || operation == wms::marketing::OFFLINE_FIXTURE_LOOKUP_OPERATION
+        {
+            continue;
+        }
+
+        // The operation must exist in the SDL with matching casing.
+        let is_mutation = sdl.field_args(MUTATION_ROOT, &operation).is_some();
+        let is_query = sdl.field_args(QUERY_ROOT, &operation).is_some();
+        assert!(
+            is_mutation || is_query,
+            "fixture {name}: operation {operation:?} is not part of the pinned SDL surface"
+        );
+
+        // Every request variable must be an SDL argument of the operation.
+        let request = fixture
+            .get("request")
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| panic!("fixture {name}: missing request variables"));
+        for key in request.keys() {
+            let args = sdl.field_args(if is_mutation { MUTATION_ROOT } else { QUERY_ROOT }, &operation)
+                .expect("checked above");
+            assert!(
+                args.contains(key),
+                "fixture {name}: request variable {key:?} is not an SDL argument of {operation}"
+            );
+        }
+
+        // A fixture's payload class must equal the SDL return type.
+        let return_type = sdl.field_return(
+            if is_mutation { MUTATION_ROOT } else { QUERY_ROOT },
+            &operation,
+        );
+        if let Some(expected) = return_type {
+            let data = fixture
+                .get("data")
+                .and_then(Value::as_object)
+                .unwrap_or_else(|| panic!("fixture {name}: missing data object"));
+            let key = if is_mutation {
+                expected.clone()
+            } else {
+                // The engine client records query payloads under the
+                // PascalCase operation class, per contract_fixtures.
+                pascal(&operation)
+            };
+            assert!(
+                data.contains_key(&key),
+                "fixture {name}: data object lacks {key:?} (SDL return type {expected:?})"
+            );
+            if is_mutation {
+                assert_eq!(
+                    data.keys().len(),
+                    1,
+                    "fixture {name}: data carries more than the payload class {expected:?}"
+                );
+            }
+        }
+        count += 1;
+    }
+
+    assert!(
+        count >= 12,
+        "expected at least 12 SDL-carrying contract fixtures, got {count}"
+    );
+    assert_eq!(
+        pascal("leadHandoff"),
+        "LeadHandoff",
+        "payload class convention must stay stable"
+    );
+}
