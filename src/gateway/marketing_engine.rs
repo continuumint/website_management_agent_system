@@ -178,7 +178,10 @@ impl MarketingEngineClient {
             })
             .await
             .map_err(|failure| WmsError::Transport(failure.to_string()))?;
-        let payload = data.get(field_name_of(operation)).ok_or_else(|| {
+        // The real graphene engines key the wire envelope by the
+        // GraphQL field name (the camelCase operation), never by the
+        // PascalCase payload class.
+        let payload = data.get(operation).ok_or_else(|| {
             WmsError::Transport(format!(
                 "gateway envelope is missing the payload for {operation}"
             ))
@@ -260,8 +263,8 @@ impl MarketingEngineClient {
     }
 }
 
-/// The envelope payload field name for a fixture-declared operation:
-/// the PascalCase rendering of the operation spelling.
+/// The PascalCase payload-class spelling a `GatewayCall` carries; the
+/// wire envelope itself is keyed by the camelCase operation name.
 fn field_name_of(operation: &str) -> String {
     let mut chars = operation.chars();
     if let Some(first) = chars.next() {

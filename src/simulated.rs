@@ -309,7 +309,7 @@ impl SimulatedEngines {
         let token = string_arg(variables, "token");
         if token.is_empty() {
             return Ok(Self::error_envelope(
-                "CreateAssistantSession",
+                "createAssistantSession",
                 Self::structured_error("CONFLICT", "site does not exist in this tenant partition"),
             ));
         }
@@ -329,7 +329,7 @@ impl SimulatedEngines {
                 .cloned()
                 .expect("indexed session exists");
             return Ok(serde_json::json!({
-                "CreateAssistantSession": {
+                "createAssistantSession": {
                     "assistantSession": Self::session_value(&session),
                     "replayed": true,
                 }
@@ -355,7 +355,7 @@ impl SimulatedEngines {
             .expect("sessions")
             .insert(session.session_uuid.clone(), session.clone());
         Ok(serde_json::json!({
-            "CreateAssistantSession": {
+            "createAssistantSession": {
                 "assistantSession": Self::session_value(&session),
                 "replayed": false,
             }
@@ -377,7 +377,7 @@ impl SimulatedEngines {
             }
         };
         Ok(serde_json::json!({
-            "ExpireAssistantSession": { "replayed": !changed }
+            "expireAssistantSession": { "replayed": !changed }
         }))
     }
 
@@ -397,7 +397,7 @@ impl SimulatedEngines {
 
         let session = match self.session_for_token(&token) {
             Ok(session) => session,
-            Err(error) => return Ok(Self::error_envelope("PrepareLeadHandoff", error)),
+            Err(error) => return Ok(Self::error_envelope("prepareLeadHandoff", error)),
         };
 
         let hmac = lead_handoff_hmac(
@@ -422,7 +422,7 @@ impl SimulatedEngines {
                 .expect("indexed handoff exists");
             if existing.confirmed_payload_hmac != hmac {
                 return Ok(Self::error_envelope(
-                    "PrepareLeadHandoff",
+                    "prepareLeadHandoff",
                     Self::structured_error(
                         "CONFLICT",
                         "submission_key reuse with a different confirmed payload conflicts (E-LEAD-01)",
@@ -430,7 +430,7 @@ impl SimulatedEngines {
                 ));
             }
             return Ok(Self::envelope_handoff(
-                "PrepareLeadHandoff",
+                "prepareLeadHandoff",
                 &existing,
                 true,
             ));
@@ -459,7 +459,7 @@ impl SimulatedEngines {
             .expect("key index")
             .insert(submission_key, handoff.handoff_uuid.clone());
         Ok(Self::envelope_handoff(
-            "PrepareLeadHandoff",
+            "prepareLeadHandoff",
             &handoff,
             false,
         ))
@@ -494,7 +494,7 @@ impl SimulatedEngines {
             "prepared" => HandoffOutcome::Prepared,
             other => {
                 return Ok(Self::error_envelope(
-                    "RecordLeadHandoffOutcome",
+                    "recordLeadHandoffOutcome",
                     Self::structured_error("CONFLICT", format!("unknown outcome {other:?}")),
                 ));
             }
@@ -502,7 +502,7 @@ impl SimulatedEngines {
         let target = Self::target_state_for(outcome);
         if target == HandoffState::Received && receipt_reference.is_none() {
             return Ok(Self::error_envelope(
-                "RecordLeadHandoffOutcome",
+                "recordLeadHandoffOutcome",
                 Self::structured_error(
                     "CONFLICT",
                     "a durable remote receipt reference is required to mark a handoff Received",
@@ -513,18 +513,18 @@ impl SimulatedEngines {
             self.apply_guarded_outcome(&handoff_uuid, target, receipt_reference, expected_revision);
         match write {
             Err(OutcomeWriteError::NotFound) => Ok(Self::error_envelope(
-                "RecordLeadHandoffOutcome",
+                "recordLeadHandoffOutcome",
                 Self::structured_error(
                     "TENANT_SCOPE_INVALID",
                     "lead handoff does not exist in this tenant partition",
                 ),
             )),
             Err(OutcomeWriteError::Transition(message)) => Ok(Self::error_envelope(
-                "RecordLeadHandoffOutcome",
+                "recordLeadHandoffOutcome",
                 Self::structured_error("INVALID_TRANSITION", message),
             )),
             Err(OutcomeWriteError::Revision(expected, found)) => Ok(Self::error_envelope(
-                "RecordLeadHandoffOutcome",
+                "recordLeadHandoffOutcome",
                 Self::structured_error(
                     "REVISION_CONFLICT",
                     format!("expected revision {expected} but the handoff is at revision {found}"),
@@ -534,7 +534,7 @@ impl SimulatedEngines {
                 let handoffs = self.handoffs.lock().expect("handoffs");
                 let handoff = handoffs.get(&handoff_uuid).cloned().expect("still present");
                 Ok(Self::envelope_handoff(
-                    "RecordLeadHandoffOutcome",
+                    "recordLeadHandoffOutcome",
                     &handoff,
                     false,
                 ))
@@ -591,7 +591,7 @@ impl SimulatedEngines {
         };
         let Some((state, _)) = current else {
             return Ok(Self::error_envelope(
-                "ReconcileLeadHandoff",
+                "reconcileLeadHandoff",
                 Self::structured_error(
                     "TENANT_SCOPE_INVALID",
                     "lead handoff does not exist in this tenant partition",
@@ -600,7 +600,7 @@ impl SimulatedEngines {
         };
         if state != HandoffState::PendingReconciliation {
             return Ok(Self::error_envelope(
-                "ReconcileLeadHandoff",
+                "reconcileLeadHandoff",
                 Self::structured_error(
                     "CONFLICT",
                     "reconciliation applies only to handoffs in PendingReconciliation",
@@ -609,7 +609,7 @@ impl SimulatedEngines {
         }
         let Some(receipt_found) = receipt_found else {
             return Ok(Self::error_envelope(
-                "ReconcileLeadHandoff",
+                "reconcileLeadHandoff",
                 Self::structured_error(
                     "PENDING_RECONCILIATION",
                     "reconciliation round established neither a committed receipt nor an explicit \
@@ -619,7 +619,7 @@ impl SimulatedEngines {
         };
         if receipt_found && receipt_reference.is_none() {
             return Ok(Self::error_envelope(
-                "ReconcileLeadHandoff",
+                "reconcileLeadHandoff",
                 Self::structured_error("CONFLICT", "a found receipt requires its remote reference"),
             ));
         }
@@ -632,28 +632,28 @@ impl SimulatedEngines {
             self.apply_guarded_outcome(&handoff_uuid, target, receipt_reference, expected_revision);
         match write {
             Err(OutcomeWriteError::NotFound) => Ok(Self::error_envelope(
-                "ReconcileLeadHandoff",
+                "reconcileLeadHandoff",
                 Self::structured_error(
                     "TENANT_SCOPE_INVALID",
                     "lead handoff does not exist in this tenant partition",
                 ),
             )),
             Err(OutcomeWriteError::Revision(expected, found)) => Ok(Self::error_envelope(
-                "ReconcileLeadHandoff",
+                "reconcileLeadHandoff",
                 Self::structured_error(
                     "REVISION_CONFLICT",
                     format!("expected revision {expected} but the handoff is at revision {found}"),
                 ),
             )),
             Err(OutcomeWriteError::Transition(message)) => Ok(Self::error_envelope(
-                "ReconcileLeadHandoff",
+                "reconcileLeadHandoff",
                 Self::structured_error("INVALID_TRANSITION", message),
             )),
             Ok(()) => {
                 let handoffs = self.handoffs.lock().expect("handoffs");
                 let handoff = handoffs.get(&handoff_uuid).cloned().expect("still present");
                 Ok(Self::envelope_handoff(
-                    "ReconcileLeadHandoff",
+                    "reconcileLeadHandoff",
                     &handoff,
                     false,
                 ))
@@ -667,9 +667,9 @@ impl SimulatedEngines {
         match handoffs.get(&handoff_uuid) {
             Some(handoff) => {
                 let value = Self::handoff_value(handoff);
-                Ok(serde_json::json!({ "LeadHandoff": { "leadHandoff": value } }))
+                Ok(serde_json::json!({ "leadHandoff": { "leadHandoff": value } }))
             }
-            None => Ok(serde_json::json!({ "LeadHandoff": { "leadHandoff": null } })),
+            None => Ok(serde_json::json!({ "leadHandoff": { "leadHandoff": null } })),
         }
     }
 
@@ -684,7 +684,7 @@ impl SimulatedEngines {
             // failure: the caller records Failed (exit 1), never
             // pending.
             return Ok(Self::error_envelope(
-                "LocalLeadIntake",
+                "localLeadIntake",
                 Self::structured_error(
                     "CONFLICT",
                     "local-only intake contract violation; the intake is rejected",
@@ -695,7 +695,7 @@ impl SimulatedEngines {
         let payload_sha256 = string_arg(variables, "payloadSha256");
         match self.marketing.commit(&submission_key, &payload_sha256) {
             Err(IntakeError::PayloadConflict(key)) => Ok(Self::error_envelope(
-                "LocalLeadIntake",
+                "localLeadIntake",
                 Self::structured_error(
                     "CONFLICT",
                     format!(
@@ -712,7 +712,7 @@ impl SimulatedEngines {
                     return Err(GatewayFailure::Unreachable);
                 }
                 Ok(serde_json::json!({
-                    "LocalLeadIntake": {
+                    "localLeadIntake": {
                         "receipt": Self::receipt_value(&receipt),
                         "replayed": !created,
                     }
@@ -728,13 +728,13 @@ impl SimulatedEngines {
         let submission_key = string_arg(variables, "submissionKey");
         match self.marketing.lookup(&submission_key) {
             Some(receipt) => Ok(serde_json::json!({
-                "LookupLocalLeadReceipt": {
+                "lookupLocalLeadReceipt": {
                     "receiptFound": true,
                     "receipt": Self::receipt_value(&receipt),
                 }
             })),
             None => Ok(serde_json::json!({
-                "LookupLocalLeadReceipt": {
+                "lookupLocalLeadReceipt": {
                     "receiptFound": false,
                     "reason": "no_commit",
                 }

@@ -6,8 +6,8 @@
 //!   suite (no network).
 //! - a fixture transport assembled from recorded contract envelopes.
 //! - [`HttpTransport`]: the real reqwest client (JWT + `Part-Id`,
-//!   timeouts, sanitized errors). Compile-only at rest: no test opens a
-//!   network connection.
+//!   timeouts, sanitized errors). Default-at-rest offline; driven
+//!   against a live engine by the env-gated roundtrip test.
 
 pub mod marketing_engine;
 pub mod website_engine;
@@ -27,7 +27,8 @@ use crate::exit_codes::WmsError;
 pub struct GatewayCall {
     /// Frozen contract operation name, e.g. `prepareLeadHandoff`.
     pub operation: String,
-    /// Envelope payload field, e.g. `PrepareLeadHandoff`.
+    /// PascalCase payload-class spelling used to select the static
+    /// GraphQL document; the wire envelope is keyed by `operation`.
     pub field: String,
     /// Operation arguments as a JSON object.
     pub variables: Value,
@@ -56,14 +57,19 @@ pub trait Transport: Send + Sync + 'static {
 }
 
 /// The reqwest-backed transport. Built with timeouts and sanitized
-/// errors; exercised only against a real gateway endpoint, never in
-/// tests.
+/// errors; the default at rest, exercised against a live engine only
+/// via the env-gated roundtrip test.
 pub struct HttpTransport {
     client: reqwest::Client,
     base_url: String,
     endpoint_id: String,
     part_id: String,
     bearer_token: String,
+    /// Harness-only principal injection (`X-Test-Principal`, JSON
+    /// gateway-context keys: `user_id`, `endpoint_id`, `part_id`,
+    /// `roles`). Production transports leave this unset: the real
+    /// gateway derives the principal itself.
+    test_principal: Option<String>,
 }
 
 impl HttpTransport {
@@ -88,7 +94,15 @@ impl HttpTransport {
             endpoint_id,
             part_id,
             bearer_token,
+            test_principal: None,
         })
+    }
+
+    /// Test-harness builder: sends the gateway-context principal as
+    /// `X-Test-Principal` JSON. Never set on production transports.
+    pub fn with_test_principal(mut self, principal_json: String) -> Self {
+        self.test_principal = Some(principal_json);
+        self
     }
 }
 
@@ -99,12 +113,16 @@ impl Transport for HttpTransport {
                 website_engine::graphql_document(call.operation.as_str(), call.field.as_str())
                     .map_err(|_| GatewayFailure::UnsupportedOperation(call.operation.clone()))?;
 
-            let response = self
+            let mut request = self
                 .client
                 .post(&self.base_url)
                 .header("Authorization", format!("Bearer {}", self.bearer_token))
                 .header("Part-Id", &self.part_id)
-                .header("Endpoint-Id", &self.endpoint_id)
+                .header("Endpoint-Id", &self.endpoint_id);
+            if let Some(principal) = &self.test_principal {
+                request = request.header("X-Test-Principal", principal);
+            }
+            let response = request
                 .json(&serde_json::json!({
                     "query": document,
                     "variables": call.variables,

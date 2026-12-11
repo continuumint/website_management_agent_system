@@ -1,1 +1,1 @@
-{"schemaVersion":1,"operation":"lookupLocalLeadReceipt","request":{"submissionKey":"sub-key-1"},"data":{"LookupLocalLeadReceipt":{"receiptFound":false,"reason":"no_commit"}}}
+{"schemaVersion":1,"operation":"lookupLocalLeadReceipt","request":{"submissionKey":"sub-key-1"},"data":{"lookupLocalLeadReceipt":{"receiptFound":false,"reason":"no_commit"}}}

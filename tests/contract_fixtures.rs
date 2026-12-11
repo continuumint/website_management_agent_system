@@ -22,15 +22,8 @@ fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contract")
 }
 
-/// The PascalCase payload field name for a contract operation, as the
-/// engine's graphene schema exposes it.
-fn pascal(operation: &str) -> String {
-    let mut chars = operation.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
-        None => String::new(),
-    }
-}
+/// The wire envelope key for an operation: the real graphene engines
+/// key `data` by the GraphQL field name, the camelCase operation.
 
 #[test]
 fn every_fixture_matches_the_frozen_contract() {
@@ -82,13 +75,10 @@ fn every_fixture_matches_the_frozen_contract() {
 
         let payload = fixture
             .get("data")
-            .and_then(|data| data.get(pascal(&operation)))
+            .and_then(|data| data.get(&operation))
             .cloned()
             .unwrap_or_else(|| {
-                panic!(
-                    "fixture {name}: missing data.{PASCAL}",
-                    PASCAL = pascal(&operation)
-                )
+                panic!("fixture {name}: missing data.{operation}")
             });
 
         // Strict typed parse per operation (unknown fields denied).
@@ -143,19 +133,17 @@ fn every_fixture_matches_the_frozen_contract() {
             other => panic!("fixture {name}: unhandled operation {other}"),
         }
 
-        // Assistant-session fixtures never carry a plain token.
-        if let Some(session) = fixture
-            .pointer("/data/CreateAssistantSession/assistantSession")
-            .cloned()
-        {
-            let session: AssistantSession = parse_payload(&session, &name);
+        // Assistant-session fixtures never carry a plain token, and
+        // each session pins only its hash.
+        if let Some(session) = fixture.pointer("/data/createAssistantSession/assistantSession") {
+            let session: AssistantSession = parse_payload(session, &name);
             assert!(session.token_hash.is_some(), "{name}");
-        }
-        if fixture
-            .pointer("/data/CreateAssistantSession/assistantSession/token")
-            .is_some()
-        {
-            panic!("fixture {name}: leaked an opaque visitor token");
+            if fixture
+                .pointer("/data/createAssistantSession/assistantSession/token")
+                .is_some()
+            {
+                panic!("fixture {name}: leaked an opaque visitor token");
+            }
         }
         let _ = &Site::default();
         let _ = &Tenant::default();

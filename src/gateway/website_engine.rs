@@ -377,7 +377,7 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             "}"
         ),
         ("prepareLeadHandoff", "PrepareLeadHandoff") => concat!(
-            "mutation PrepareLeadHandoff($token: String!, $consentPolicyVersion: String!, $confirmedPayload: GenericScalar, $submissionKey: String) {",
+            "mutation PrepareLeadHandoff($token: String!, $consentPolicyVersion: String!, $confirmedPayload: GenericScalar!, $submissionKey: String) {",
             " prepareLeadHandoff(token: $token, consentPolicyVersion: $consentPolicyVersion, confirmedPayload: $confirmedPayload, submissionKey: $submissionKey)",
             " { leadHandoff { partitionKey handoffUuid sessionUuid siteUuid marketingConnectionUuid submissionKey confirmedPayloadHmac consentPolicyVersion remoteReceiptReference recoveryState revision createdAt updatedAt } replayed error { code message } }",
             "}"
@@ -448,8 +448,10 @@ impl WebsiteEngineClient {
             })
             .await
             .map_err(|failure| WmsError::Transport(failure.to_string()))?;
-        let payload = data.get(field).ok_or_else(|| {
-            WmsError::Transport(format!("gateway envelope is missing the {field} payload"))
+        let payload = data.get(operation).ok_or_else(|| {
+            WmsError::Transport(format!(
+                "gateway envelope is missing the {operation} payload"
+            ))
         })?;
         serde_json::from_value(payload.clone()).map_err(|error| {
             WmsError::Transport(format!(

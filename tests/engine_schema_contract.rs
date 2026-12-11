@@ -412,15 +412,9 @@ fn restored_site_query_is_pinned_to_the_sdl() {
     );
 }
 
-/// The PascalCase payload class for an operation, as the engine's
-/// graphene schema exposes it (same convention as contract_fixtures).
-fn pascal(operation: &str) -> String {
-    let mut chars = operation.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
-        None => String::new(),
-    }
-}
+/// The wire envelope key is the GraphQL field name (the camelCase
+/// operation), never the PascalCase payload class; the SDL return
+/// class pins the payload TYPE, not the data key.
 
 #[test]
 fn every_contract_fixture_cross_checks_against_the_pinned_sdl() {
@@ -471,45 +465,27 @@ fn every_contract_fixture_cross_checks_against_the_pinned_sdl() {
             );
         }
 
-        // A fixture's payload class must equal the SDL return type.
-        let return_type = sdl.field_return(
-            if is_mutation { MUTATION_ROOT } else { QUERY_ROOT },
-            &operation,
+        // The wire envelope keys data by the GraphQL field name (the
+        // camelCase operation), exactly as the real engines render it.
+        let data = fixture
+            .get("data")
+            .and_then(Value::as_object)
+            .unwrap_or_else(|| panic!("fixture {name}: missing data object"));
+        assert!(
+            data.contains_key(&operation),
+            "fixture {name}: data object lacks \"{}\" (wire key is the operation name)",
+            operation
         );
-        if let Some(expected) = return_type {
-            let data = fixture
-                .get("data")
-                .and_then(Value::as_object)
-                .unwrap_or_else(|| panic!("fixture {name}: missing data object"));
-            let key = if is_mutation {
-                expected.clone()
-            } else {
-                // The engine client records query payloads under the
-                // PascalCase operation class, per contract_fixtures.
-                pascal(&operation)
-            };
-            assert!(
-                data.contains_key(&key),
-                "fixture {name}: data object lacks {key:?} (SDL return type {expected:?})"
-            );
-            if is_mutation {
-                assert_eq!(
-                    data.keys().len(),
-                    1,
-                    "fixture {name}: data carries more than the payload class {expected:?}"
-                );
-            }
-        }
+        assert_eq!(
+            data.keys().len(),
+            1,
+            "fixture {name}: data carries more than {operation}"
+        );
         count += 1;
     }
 
     assert!(
         count >= 12,
         "expected at least 12 SDL-carrying contract fixtures, got {count}"
-    );
-    assert_eq!(
-        pascal("leadHandoff"),
-        "LeadHandoff",
-        "payload class convention must stay stable"
     );
 }
