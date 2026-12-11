@@ -1,5 +1,7 @@
 # Pinned contract artifact: engine-side GraphQL schema snapshot (contract check).
-# Pinned at engine commit 86907898; SHA256 of the snapshot body below: ce5c3729811543614cc67aee36bdee01b02bb3106857e4956e92dac874934c7c.
+# Pinned at engine commit 11206a95; SHA256 of the snapshot body below: 216015030e9f5f3e3917536517dd33210c67e8a8e8180d85d7251cfda545ff64.
+# Prior pin: engine commit b325cc40 (contract v0.2); SHA256 d7e2d7045647889568a210b47175ec9d3c9e6f1c26ab02516e7d9b4b14be2c8c.
+# Prior pin: engine commit 86907898; SHA256 ce5c3729811543614cc67aee36bdee01b02bb3106857e4956e92dac874934c7c.
 # Do not edit: re-copy from website_management_engine/schema_snapshot.graphql at the pinned commit.
 # website_management_engine GraphQL schema snapshot (S0-2)
 # Frozen phase 0-1 contract surface:
@@ -168,6 +170,18 @@ type StateTransitionType {
   updatedAt: DateTime
 }
 
+type SiteReadinessType {
+  siteId: ID!
+  configVersionState: String!
+  marketingConnectionState: String!
+  intakeCertified: Boolean!
+  openGates: [String!]!
+  expiredSessions: Int!
+  pendingReconciliations: Int!
+  openMonitoringEvents: Int!
+  recentFailedAttempts: Int!
+}
+
 """A structured mutation failure surfaced as a payload field."""
 type EngineErrorType {
   code: ErrorCode!
@@ -188,6 +202,7 @@ enum ErrorCode {
 
 type Query {
   ping: String
+  siteReadiness(siteId: ID!): SiteReadinessType
   site(siteUuid: String): SiteType
   siteList(pageNumber: Int, limit: Int, origin: String, authorityMode: String): SiteListType
   assistantConfigVersionsBySite(siteUuid: String, status: String, pageNumber: Int, limit: Int): AssistantConfigVersionListType

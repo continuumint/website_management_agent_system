@@ -3,7 +3,7 @@
 //! The client must not hand-mirror the engine's GraphQL surface. This
 //! module parses the pinned schema snapshot (`tests/fixtures/
 //! engine_schema_snapshot.graphql`, byte-verified against the engine
-//! snapshot at commit `86907898`) and mechanically proves:
+//! snapshot at commit `11206a95` (contract v0.2) and mechanically proves:
 //!
 //! - the pinned artifact's pin header and body SHA256,
 //! - that every frozen mutation and the `leadHandoff` query exist in
@@ -12,6 +12,9 @@
 //! - that every offline contract fixture's operation name, request
 //!   variable names, and mutation payload class cross-check against
 //!   the parsed SDL (mismatches denied).
+//! - the contract v0.2 readiness addition: the `siteReadiness` query,
+//!   its exact variable argument, and the `SiteReadinessType` field set.
+//! - the restored per-site `site(siteUuid)` query and its return class.
 //!
 //! Offline only: no network, no engine process — just SDL text.
 
@@ -22,13 +25,13 @@ use graphql_parser::schema::{parse_schema, Definition, Document, Type, TypeDefin
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-/// The pinned artifact's header block (3 leading comment lines).
-const PIN_HEADER_LINES: usize = 3;
-const ENGINE_COMMIT: &str = "86907898";
+/// The pinned artifact's header block (leading comment lines).
+const PIN_HEADER_LINES: usize = 5;
+const ENGINE_COMMIT: &str = "11206a95";
 /// SHA256 prefix of the unpinned engine snapshot body (frozen contract).
-const SNAPSHOT_SHA256_PREFIX: &str = "ce5c372981154361";
+const SNAPSHOT_SHA256_PREFIX: &str = "216015030e9f5f3e";
 /// Full SHA256 of the pinned body for the byte-strict integrity check.
-const SNAPSHOT_SHA256: &str = "ce5c3729811543614cc67aee36bdee01b02bb3106857e4956e92dac874934c7c";
+const SNAPSHOT_SHA256: &str = "216015030e9f5f3e3917536517dd33210c67e8a8e8180d85d7251cfda545ff64";
 
 /// The frozen operation surface: nine mutations plus the lead-handoff query.
 const FROZEN_MUTATIONS: [&str; 9] = [
@@ -50,6 +53,26 @@ const CONTRACT_ERROR_CODES: [&str; 4] = [
     "CONFLICT",
     "PENDING_RECONCILIATION",
 ];
+/// The contract v0.2 readiness query, pinned as added (commit b325cc40).
+const SITE_READINESS: &str = "siteReadiness";
+/// The readiness return class, an object type in the SDL.
+const SITE_READINESS_TYPE: &str = "SiteReadinessType";
+/// The pinned field set of `SiteReadinessType`, in SDL order (all non-null).
+const SITE_READINESS_TYPE_FIELDS: [&str; 9] = [
+    "siteId",
+    "configVersionState",
+    "marketingConnectionState",
+    "intakeCertified",
+    "openGates",
+    "expiredSessions",
+    "pendingReconciliations",
+    "openMonitoringEvents",
+    "recentFailedAttempts",
+];
+/// The restored per-site query: one optional argument, `SiteType` return.
+const SITE_QUERY: &str = "site";
+/// The per-site return class of the restored `site` query.
+const SITE_TYPE: &str = "SiteType";
 
 /// Engine root type names in the pinned SDL (graphene export).
 const QUERY_ROOT: &str = "Query";
@@ -106,22 +129,24 @@ fn pinned_snapshot_artifact_is_intact() {
     );
 }
 
-/// The SDL facts the client cares about: field name → argument names
-/// for each root type, enum variants, and field return types.
+/// The SDL facts the client cares about: field name → (argument names,
+/// SDL argument type text) for each root type, object types' field names
+/// with their SDL type text, and enum variants.
 #[derive(Debug, Default)]
 struct PinnedSdl {
-    roots: BTreeMap<String, Vec<(String, Vec<String>, String)>>,
+    roots: BTreeMap<String, Vec<(String, Vec<(String, String)>, String)>>,
+    objects: BTreeMap<String, Vec<(String, String)>>,
     enums: BTreeMap<String, Vec<String>>,
 }
 
 impl PinnedSdl {
-    fn fields(&self, root: &str) -> &Vec<(String, Vec<String>, String)> {
+    fn fields(&self, root: &str) -> &Vec<(String, Vec<(String, String)>, String)> {
         self.roots
             .get(root)
             .unwrap_or_else(|| panic!("pinned SDL: root type {root:?} missing"))
     }
 
-    fn field_args(&self, root: &str, name: &str) -> Option<&Vec<String>> {
+    fn field_args(&self, root: &str, name: &str) -> Option<&Vec<(String, String)>> {
         if !self.fields(root).iter().any(|(field, _, _)| field == name) {
             return None;
         }
@@ -147,6 +172,16 @@ fn named_type<'a>(field_type: &Type<'a, &'a str>) -> String {
     }
 }
 
+/// The full SDL type text, including list and nullability wrappers
+/// exactly as written in the schema.
+fn raw_type<'a>(field_type: &Type<'a, &'a str>) -> String {
+    match field_type {
+        Type::NamedType(name) => (*name).to_string(),
+        Type::NonNullType(inner) => format!("{}!", raw_type(inner.as_ref())),
+        Type::ListType(inner) => format!("[{}]", raw_type(inner.as_ref())),
+    }
+}
+
 fn parse_pinned() -> PinnedSdl {
     let text = read_pinned_text();
     let document: Document<&str> =
@@ -167,23 +202,39 @@ fn parse_pinned() -> PinnedSdl {
                     "pinned SDL: mutation root"
                 );
             }
-            Definition::TypeDefinition(TypeDefinition::Object(object)) => match object.name {
-                QUERY_ROOT | MUTATION_ROOT => {
-                    let fields = object
+            Definition::TypeDefinition(TypeDefinition::Object(object)) => {
+                sdl.objects.insert(
+                    object.name.to_string(),
+                    object
                         .fields
                         .iter()
-                        .map(|field| {
-                            (
-                                field.name.to_string(),
-                                field.arguments.iter().map(|arg| arg.name.to_string()).collect(),
-                                named_type(&field.field_type),
-                            )
-                        })
-                        .collect();
-                    sdl.roots.insert(object.name.to_string(), fields);
+                        .map(|field| (field.name.to_string(), raw_type(&field.field_type)))
+                        .collect(),
+                );
+                match object.name {
+                    QUERY_ROOT | MUTATION_ROOT => {
+                        let fields = object
+                            .fields
+                            .iter()
+                            .map(|field| {
+                                (
+                                    field.name.to_string(),
+                                    field
+                                        .arguments
+                                        .iter()
+                                        .map(|arg| {
+                                            (arg.name.to_string(), raw_type(&arg.value_type))
+                                        })
+                                        .collect::<Vec<(String, String)>>(),
+                                    named_type(&field.field_type),
+                                )
+                            })
+                            .collect();
+                        sdl.roots.insert(object.name.to_string(), fields);
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             Definition::TypeDefinition(TypeDefinition::Enum(enum_type)) => {
                 sdl.enums.insert(
                     enum_type.name.to_string(),
@@ -261,6 +312,106 @@ fn frozen_operation_surface_matches_the_pinned_sdl() {
     }
 }
 
+#[test]
+fn site_readiness_query_is_pinned_to_the_sdl() {
+    let sdl = parse_pinned();
+
+    // Exact casing, like the frozen operations.
+    let near = sdl
+        .fields(QUERY_ROOT)
+        .iter()
+        .filter(|(field, _, _)| field.eq_ignore_ascii_case(SITE_READINESS))
+        .count();
+    assert_eq!(
+        near, 1,
+        "pinned SDL: {SITE_READINESS} casing in {QUERY_ROOT} drifted (near-case matches: {near})"
+    );
+
+    // Exactly one variable argument, a non-null ID named `siteId`.
+    let args = sdl
+        .field_args(QUERY_ROOT, SITE_READINESS)
+        .unwrap_or_else(|| panic!("pinned SDL: {SITE_READINESS} query missing"));
+    assert_eq!(
+        args.len(),
+        1,
+        "pinned SDL: {SITE_READINESS} takes exactly one argument (has {args:?})"
+    );
+    assert_eq!(
+        &args[0],
+        &("siteId".to_string(), "ID!".to_string()),
+        "pinned SDL: {SITE_READINESS} argument must be non-null ID siteId"
+    );
+
+    // The readiness return class itself, not a list or another scalar.
+    let returns = sdl
+        .field_return(QUERY_ROOT, SITE_READINESS)
+        .unwrap_or_else(|| panic!("pinned SDL: {SITE_READINESS} return type"));
+    assert_eq!(
+        returns, SITE_READINESS_TYPE,
+        "pinned SDL: {SITE_READINESS} return class drifted"
+    );
+
+    // The pinned return-class field set, in SDL order, and every field
+    // carries a non-null SDL type.
+    let readiness = sdl
+        .objects
+        .get(SITE_READINESS_TYPE)
+        .unwrap_or_else(|| panic!("pinned SDL: {SITE_READINESS_TYPE} missing"));
+    let field_names: Vec<String> = readiness.iter().map(|(name, _)| name.clone()).collect();
+    let pinned: Vec<String> =
+        SITE_READINESS_TYPE_FIELDS.iter().map(|name| name.to_string()).collect();
+    assert_eq!(
+        field_names, pinned,
+        "pinned SDL: {SITE_READINESS_TYPE} field set drifted from the contract v0.2 pin"
+    );
+    for (name, raw) in readiness {
+        assert!(
+            raw.ends_with('!'),
+            "pinned SDL: {SITE_READINESS_TYPE}.{name} must be non-null ({raw})"
+        );
+    }
+}
+
+#[test]
+fn restored_site_query_is_pinned_to_the_sdl() {
+    let sdl = parse_pinned();
+
+    // Exact casing, like the other pinned operations.
+    let near = sdl
+        .fields(QUERY_ROOT)
+        .iter()
+        .filter(|(field, _, _)| field.eq_ignore_ascii_case(SITE_QUERY))
+        .count();
+    assert_eq!(
+        near, 1,
+        "pinned SDL: {SITE_QUERY} casing in {QUERY_ROOT} drifted (near-case matches: {near})"
+    );
+
+    // One optional argument, `siteUuid`, without a nullability wrapper.
+    let args = sdl
+        .field_args(QUERY_ROOT, SITE_QUERY)
+        .unwrap_or_else(|| panic!("pinned SDL: restored {SITE_QUERY} query missing"));
+    assert_eq!(
+        args.len(),
+        1,
+        "pinned SDL: {SITE_QUERY} takes exactly one argument (has {args:?})"
+    );
+    assert_eq!(
+        &args[0],
+        &("siteUuid".to_string(), "String".to_string()),
+        "pinned SDL: {SITE_QUERY} argument must be an optional String siteUuid"
+    );
+
+    // The restored return class itself, not a list or another scalar.
+    let returns = sdl
+        .field_return(QUERY_ROOT, SITE_QUERY)
+        .unwrap_or_else(|| panic!("pinned SDL: {SITE_QUERY} return type"));
+    assert_eq!(
+        returns, SITE_TYPE,
+        "pinned SDL: {SITE_QUERY} return class drifted"
+    );
+}
+
 /// The PascalCase payload class for an operation, as the engine's
 /// graphene schema exposes it (same convention as contract_fixtures).
 fn pascal(operation: &str) -> String {
@@ -315,7 +466,7 @@ fn every_contract_fixture_cross_checks_against_the_pinned_sdl() {
             let args = sdl.field_args(if is_mutation { MUTATION_ROOT } else { QUERY_ROOT }, &operation)
                 .expect("checked above");
             assert!(
-                args.contains(key),
+                args.iter().any(|(arg_name, _)| arg_name == key),
                 "fixture {name}: request variable {key:?} is not an SDL argument of {operation}"
             );
         }
