@@ -1,6 +1,6 @@
 # Website Management Agent System — Development Plan
 
-**Status:** Planning only; no runtime or provider integration delivered.  
+**Status:** Delivered through phases 0–1 as the Rust `wms` runtime, plus the content (A-04), release (A-05), performance (A-07 surface) and social contract layers (A-08). NOT delivered: live Marketing intake, live social providers, live gateway session for the workbench, A2A runtime, real model provider. State per package in §10; operator runbook in `docs/CLI_RUNBOOK.md`.
 **Version:** 1.1 · **Date:** December 10, 2026 · Runtime changed from Python to Rust in this revision (see §1)
 **Project:** `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system`
 
@@ -235,19 +235,21 @@ Do not retry an ambiguous write simply because a lease expired. Use provider ide
 
 ## 10. Delivery backlog
 
-Every package is **not started**. Phase order sets product priority; provider ad certification does not block independent content implementation.
+Every package is **not started**. Phase order sets product priority; provider ad certification does not block independent content implementation. *(Appended 2026-12-11: superseded above by the delivered-state column and annotations; original planning text retained.)*
 
-| Package | System phase | Deliverables | Exit evidence |
-|---|---|---|---|
-| A-00 Contracts | 0 | Gateway clients/fixtures, reference revisions, capability matrix and model/privacy decisions | Compatible identity, session and Marketing contracts accepted |
-| A-01 Assistant | 1 | Approved retrieval, disclosure, structured fields, confirmation, budgets, abuse controls | Quality evaluation, accessible fallback and tenant/session adversarial checks pass |
-| A-02 Local lead delivery | 1 | Stable handoff, receipt lookup, restart/timeout recovery and redaction | Concurrent same-key tests, durable receipt and zero CRM dispatch proven |
-| A-03 Marketing ads | 2 | Thin draft/report integration and account-specific readiness | Marketing owner certifies each provider; agent cannot approve/spend |
-| A-04 Content/import | 3 | Shadow import, amendment and version lineage skills | Pinned inventory parity and replayable imports |
-| A-05 Release | 4 | Manifest/checks, PR/CI observation and reconciliation | Disposable deployment, stale authorization and rollback scenarios pass |
-| A-06 Locales/cutover | 5–6 | Translation policies, SEO artifacts, property onboarding, cutover runbook | Required locales, RTL and reverse-cutover accepted |
-| A-07 Performance/ops | 7 | Analytics/GEO, enhancement proposals, paused schedules and recovery sweeps | Provenance/freshness visible; no automatic content approval |
-| A-08 Social | 8 | Three adapters, approval preflight, fenced dispatch and receipt reconciliation | Destination-specific approval and ambiguous-write scenarios pass |
+| Package | System phase | Deliverables | Exit evidence | State (2026-12-11) | Evidence pointer |
+|---|---|---|---|---|---|
+| A-00 Contracts | 0 | Gateway clients/fixtures, reference revisions, capability matrix and model/privacy decisions | Compatible identity, session and Marketing contracts accepted | Code delivered | `src/gateway/`, `src/config.rs`, `src/exit_codes.rs`; `tests/contract_fixtures.rs`, `tests/engine_schema_contract.rs` |
+| A-01 Assistant | 1 | Approved retrieval, disclosure, structured fields, confirmation, budgets, abuse controls | Quality evaluation, accessible fallback and tenant/session adversarial checks pass | Code delivered (offline model surface; no live provider) | `src/assistant/`; `tests/assistant_flow.rs` |
+| A-02 Local lead delivery | 1 | Stable handoff, receipt lookup, restart/timeout recovery and redaction | Concurrent same-key tests, durable receipt and zero CRM dispatch proven | Code delivered against offline fixtures; live intake gated on Marketing certification (ANALYSIS_AND_KICKOFF §4.3) | `src/marketing/`; `tests/handoff_state_machine.rs`, `tests/intake_concurrency.rs`, `tests/reconcile_flow.rs` |
+| A-03 Marketing ads | 2 | Thin draft/report integration and account-specific readiness | Marketing owner certifies each provider; agent cannot approve/spend | Not delivered (open gate) | — |
+| A-04 Content/import | 3 | Shadow import, amendment and version lineage skills | Pinned inventory parity and replayable imports | Code delivered | `src/content/`; `tests/content_flow.rs`, `tests/cli_content_release.rs` |
+| A-05 Release | 4 | Manifest/checks, PR/CI observation and reconciliation | Disposable deployment, stale authorization and rollback scenarios pass | Code delivered (fenced runs, observations, reconciliation) | `src/release/`; `tests/release_flow.rs` |
+| A-06 Locales/cutover | 5–6 | Translation policies, SEO artifacts, property onboarding, cutover runbook | Required locales, RTL and reverse-cutover accepted | Not delivered | — |
+| A-07 Performance/ops | 7 | Analytics/GEO, enhancement proposals, paused schedules and recovery sweeps | Provenance/freshness visible; no automatic content approval | Contract surface delivered (GEO observe, insight, enhancement authoring); scheduled skills and recovery sweeps not delivered | `src/performance/`; `tests/performance_flow.rs` |
+| A-08 Social | 8 | Three adapters, approval preflight, fenced dispatch and receipt reconciliation | Destination-specific approval and ambiguous-write scenarios pass | Code-complete at the contract layer; live providers not exercised | `src/social/`; `tests/social_flow.rs` |
+
+Appended 2026-12-11. Exit evidence for the delivered packages is a full `cargo test` run from this directory (last full run: all 15 suites passed, 0 failed). The remaining live gates (live Marketing intake certification, live social providers, workbench gateway session, A2A runtime, real model provider) stay stated and are enumerated in `docs/CLI_RUNBOOK.md` §8.
 
 ## 11. Testing, operations and completion criteria
 
