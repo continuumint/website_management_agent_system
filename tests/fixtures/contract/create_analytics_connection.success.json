@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "operation": "createAnalyticsConnection",
+  "request": {
+    "siteUuid": "site-offline-0001",
+    "source": "ga4",
+    "propertyRef": "ga4:properties/123",
+    "credentialRef": "vault:analytics/ga4-key",
+    "mappingNotes": { "measurementId": "G-0000" },
+    "duplicateWindowHours": 1
+  },
+  "data": {
+    "createAnalyticsConnection": {
+      "analyticsConnection": {
+        "partitionKey": "part-offline-1",
+        "connectionUuid": "acon-0000000000000001",
+        "siteUuid": "site-offline-0001",
+        "source": "ga4",
+        "propertyRef": "ga4:properties/123",
+        "credentialRef": "vault:analytics/ga4-key",
+        "mappingNotes": { "measurementId": "G-0000" },
+        "duplicateWindowHours": 1,
+        "status": "active",
+        "revision": 0
+      },
+      "replayed": false
+    }
+  }
+}

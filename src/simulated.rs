@@ -460,6 +460,108 @@ pub fn social_post_hash(
         "link_metadata": link_metadata,
     }))
 }
+// ---------------------------------------------------------------------------
+// Locales/measurement state (contract v0.5, E-ANA-01): policy versions
+// are pointer-versioned with revision CAS, artifacts dedupe on their
+// content hash with provenance, and snapshots persist `complete` and
+// `missingSources` exactly as reported.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct SimTranslationPolicyVersion {
+    policy_uuid: String,
+    site_uuid: String,
+    version: i64,
+    required_locales: Vec<String>,
+    optional_locales: Vec<String>,
+    stale_after_hours: Option<i64>,
+    status: String,
+    superseded_by_uuid: Option<String>,
+    revision: i64,
+}
+
+#[derive(Debug, Clone)]
+struct SimArtifact {
+    artifact_uuid: String,
+    site_uuid: String,
+    kind: String,
+    locale: Option<String>,
+    generated_from_policy_uuid: Option<String>,
+    generated_from_content_version_uuids: Vec<String>,
+    content_hash: String,
+    content: String,
+}
+
+#[derive(Debug, Clone)]
+struct SimAnalyticsConnection {
+    connection_uuid: String,
+    site_uuid: String,
+    source: String,
+    property_ref: String,
+    credential_ref: String,
+    mapping_notes: Option<Value>,
+    duplicate_window_hours: Option<i64>,
+    status: String,
+    revision: i64,
+}
+
+#[derive(Debug, Clone)]
+struct SimMetricsSnapshot {
+    snapshot_uuid: String,
+    site_uuid: String,
+    analytics_connection_uuid: String,
+    source: String,
+    window_start: Option<String>,
+    window_end: Option<String>,
+    timezone: String,
+    data: Option<Value>,
+    complete: bool,
+    missing_sources: Vec<String>,
+    snapshot_hash: String,
+}
+
+#[derive(Debug, Default)]
+struct SimLocalesStore {
+    policy_by_site: BTreeMap<String, SimTranslationPolicyVersion>,
+    artifacts: BTreeMap<String, SimArtifact>,
+    artifact_by_key: BTreeMap<String, String>,
+    analytics: BTreeMap<String, SimAnalyticsConnection>,
+    connection_by_key: BTreeMap<String, String>,
+    snapshots: BTreeMap<String, SimMetricsSnapshot>,
+    snapshot_by_key: BTreeMap<String, String>,
+}
+
+/// Live key-material shapes (`credentialRef` must be a vault-style
+/// reference, never a raw credential).
+const SECRET_SHAPED_CREDENTIAL_PREFIXES: [&str; 8] = [
+    "sk_live_", "sk_test_", "sk-proj-", "AKIA", "xoxb-", "xoxp-", "ghp_", "github_pat_",
+];
+
+fn credential_ref_is_secret_shaped(reference: &str) -> bool {
+    let trimmed = reference.trim();
+    if SECRET_SHAPED_CREDENTIAL_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+    {
+        return true;
+    }
+    // A long base64/hex blob with no vault-style separator is raw
+    // key material, not a reference.
+    trimmed.len() >= 32
+        && !trimmed.contains(':')
+        && !trimmed.contains('/')
+        && trimmed
+            .chars()
+            .all(|character| {
+                character.is_ascii_alphanumeric()
+                    || matches!(character, '-' | '_' | '=' | '+')
+            })
+}
+
+fn bytes_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Scriptable fault switches for the reconciliation scenarios.
 #[derive(Debug, Clone, Default)]
 pub struct SimFaults {
@@ -505,6 +607,9 @@ pub struct SimulatedEngines {
     /// Social state (contract v0.7, E-09) behind the same
     /// single-writer lock discipline as the content store.
     social: Mutex<SimSocialStore>,
+    /// Locales/measurement state (contract v0.5, E-ANA-01) behind the
+    /// same single-writer lock discipline as the content store.
+    locales: Mutex<SimLocalesStore>,
 }
 
 enum OutcomeWriteError {
@@ -533,6 +638,7 @@ impl SimulatedEngines {
             decision_as_person: Mutex::new(false),
             improvement: Mutex::new(SimImprovementStore::default()),
             social: Mutex::new(SimSocialStore::default()),
+            locales: Mutex::new(SimLocalesStore::default()),
             acceptance_as_person: Mutex::new(false),
         }
     }
@@ -3413,6 +3519,448 @@ impl SimulatedEngines {
         }))
     }
 
+    // -- locales/measurement twin (contract v0.5, E-ANA-01) ------------
+
+    fn translation_policy_value(policy: &SimTranslationPolicyVersion) -> Value {
+        serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "policyUuid": policy.policy_uuid,
+            "siteUuid": policy.site_uuid,
+            "version": policy.version,
+            "requiredLocales": policy.required_locales,
+            "optionalLocales": policy.optional_locales,
+            "staleAfterHours": policy.stale_after_hours,
+            "status": policy.status,
+            "supersededByUuid": policy.superseded_by_uuid,
+            "requiredLocaleCount": policy.required_locales.len(),
+            "optionalLocaleCount": policy.optional_locales.len(),
+            "hasRequiredLocales": !policy.required_locales.is_empty(),
+            "revision": policy.revision,
+        })
+    }
+
+    fn artifact_value(artifact: &SimArtifact) -> Value {
+        serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "artifactUuid": artifact.artifact_uuid,
+            "siteUuid": artifact.site_uuid,
+            "kind": artifact.kind,
+            "locale": artifact.locale,
+            "generatedFromPolicyUuid": artifact.generated_from_policy_uuid,
+            "generatedFromContentVersionUuids": artifact.generated_from_content_version_uuids,
+            "contentHash": artifact.content_hash,
+            "content": artifact.content,
+            "revision": 0,
+        })
+    }
+
+    fn analytics_connection_value(connection: &SimAnalyticsConnection) -> Value {
+        serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "connectionUuid": connection.connection_uuid,
+            "siteUuid": connection.site_uuid,
+            "source": connection.source,
+            "propertyRef": connection.property_ref,
+            "credentialRef": connection.credential_ref,
+            "mappingNotes": connection.mapping_notes,
+            "duplicateWindowHours": connection.duplicate_window_hours,
+            "status": connection.status,
+            "revision": connection.revision,
+        })
+    }
+
+    fn metrics_snapshot_value(snapshot: &SimMetricsSnapshot) -> Value {
+        serde_json::json!({
+            "partitionKey": SIM_PARTITION,
+            "snapshotUuid": snapshot.snapshot_uuid,
+            "siteUuid": snapshot.site_uuid,
+            "analyticsConnectionUuid": snapshot.analytics_connection_uuid,
+            "source": snapshot.source,
+            "windowStart": snapshot.window_start,
+            "windowEnd": snapshot.window_end,
+            "timezone": snapshot.timezone,
+            "data": snapshot.data,
+            "complete": snapshot.complete,
+            "missingSources": snapshot.missing_sources,
+            "snapshotHash": snapshot.snapshot_hash,
+            "revision": 0,
+        })
+    }
+
+    fn artifact_content_key(kind: &str, content: &str) -> String {
+        let digest = Sha256::digest(content.as_bytes());
+        format!("{}\u{1}{}", kind, bytes_hex(digest.as_slice()))
+    }
+
+    fn op_put_translation_policy_version(
+        &self,
+        variables: &Value,
+    ) -> Result<Value, GatewayFailure> {
+        let site_uuid = string_arg(variables, "siteUuid").trim().to_string();
+        if site_uuid.is_empty() {
+            return Ok(Self::error_envelope(
+                "putTranslationPolicyVersion",
+                Self::structured_error("CONFLICT", "siteUuid must be non-empty"),
+            ));
+        }
+        let required = Self::opt_string_list(variables, "requiredLocales");
+        let optional = Self::opt_string_list(variables, "optionalLocales");
+        let expected_revision = Self::opt_i64(variables, "expectedRevision");
+        let stale_after_hours = Self::opt_i64(variables, "staleAfterHours");
+        let mut store = self.locales.lock().expect("locales store");
+        if let Some(expected) = expected_revision {
+            let stale = store
+                .policy_by_site
+                .get(&site_uuid)
+                .map_or(expected != 0, |current| current.revision != expected);
+            if stale {
+                return Ok(Self::error_envelope(
+                    "putTranslationPolicyVersion",
+                    Self::structured_error(
+                        "REVISION_CONFLICT",
+                        "expectedRevision does not match the current policy pointer",
+                    ),
+                ));
+            }
+        }
+        let previous = store.policy_by_site.get(&site_uuid).cloned();
+        let policy_uuid = format!("tpv-{:016x}", self.tick());
+        let revision = previous.as_ref().map_or(1, |current| current.revision + 1);
+        let version = previous.as_ref().map_or(1, |current| current.version + 1);
+        if let Some(current) = store.policy_by_site.get_mut(&site_uuid) {
+            current.status = "superseded".to_string();
+            current.superseded_by_uuid = Some(policy_uuid.clone());
+        }
+        let policy = SimTranslationPolicyVersion {
+            policy_uuid: policy_uuid.clone(),
+            site_uuid: site_uuid.clone(),
+            version,
+            required_locales: required,
+            optional_locales: optional,
+            stale_after_hours,
+            status: "active".to_string(),
+            superseded_by_uuid: None,
+            revision,
+        };
+        let value = Self::translation_policy_value(&policy);
+        store.policy_by_site.insert(site_uuid, policy);
+        Ok(serde_json::json!({
+            "putTranslationPolicyVersion": {
+                "translationPolicyVersion": value,
+            }
+        }))
+    }
+
+    fn op_query_translation_policy(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = string_arg(variables, "siteUuid");
+        let value = self
+            .locales
+            .lock()
+            .expect("locales store")
+            .policy_by_site
+            .get(&site_uuid)
+            .map(Self::translation_policy_value);
+        Ok(serde_json::json!({ "translationPolicyForSite": value }))
+    }
+
+    fn op_put_artifact(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = string_arg(variables, "siteUuid").trim().to_string();
+        let kind = string_arg(variables, "kind").trim().to_string();
+        let content = string_arg(variables, "content");
+        if site_uuid.is_empty() || kind.is_empty() || content.is_empty() {
+            return Ok(Self::error_envelope(
+                "putArtifact",
+                Self::structured_error("CONFLICT", "siteUuid, kind and content must be non-empty"),
+            ));
+        }
+        let locale = Self::opt_string_arg(variables, "locale");
+        let generated_from_policy_uuid = Self::opt_string_arg(variables, "generatedFromPolicyUuid");
+        let generated_from_content_version_uuids =
+            Self::opt_string_list(variables, "generatedFromContentVersionUuids");
+        let content_hash = Self::artifact_content_key(&kind, &content);
+        let mut store = self.locales.lock().expect("locales store");
+        let artifact_key = format!(
+            "{site_uuid}\u{1}{}\u{1}{content_hash}",
+            locale.clone().unwrap_or_default(),
+        );
+        if let Some(existing_uuid) = store.artifact_by_key.get(&artifact_key).cloned() {
+            let artifact = store.artifacts.get(&existing_uuid).expect("indexed artifact");
+            return Ok(serde_json::json!({
+                "putArtifact": {
+                    "artifact": Self::artifact_value(artifact),
+                    "replayed": true,
+                }
+            }));
+        }
+        let artifact = SimArtifact {
+            artifact_uuid: format!("art-{:016x}", self.tick()),
+            site_uuid: site_uuid.clone(),
+            kind,
+            locale,
+            generated_from_policy_uuid,
+            generated_from_content_version_uuids,
+            content_hash,
+            content,
+        };
+        let value = Self::artifact_value(&artifact);
+        store
+            .artifact_by_key
+            .insert(artifact_key, artifact.artifact_uuid.clone());
+        store.artifacts.insert(artifact.artifact_uuid.clone(), artifact);
+        Ok(serde_json::json!({
+            "putArtifact": { "artifact": value, "replayed": false }
+        }))
+    }
+
+    fn op_create_analytics_connection(
+        &self,
+        variables: &Value,
+    ) -> Result<Value, GatewayFailure> {
+        let site_uuid = string_arg(variables, "siteUuid").trim().to_string();
+        let source = string_arg(variables, "source").trim().to_string();
+        let property_ref = string_arg(variables, "propertyRef").trim().to_string();
+        let credential_ref = string_arg(variables, "credentialRef").trim().to_string();
+        if site_uuid.is_empty() || source.is_empty() || property_ref.is_empty() {
+            return Ok(Self::error_envelope(
+                "createAnalyticsConnection",
+                Self::structured_error("CONFLICT", "siteUuid, source and propertyRef must be non-empty"),
+            ));
+        }
+        if credential_ref_is_secret_shaped(&credential_ref) {
+            return Ok(Self::error_envelope(
+                "createAnalyticsConnection",
+                Self::structured_error(
+                    "CONFLICT",
+                    "credentialRef must be a vault-style reference, not raw credential material",
+                ),
+            ));
+        }
+        let mapping_notes = json_scalar_arg(variables, "mappingNotes");
+        let duplicate_window_hours = Self::opt_i64(variables, "duplicateWindowHours");
+        let mut store = self.locales.lock().expect("locales store");
+        let connection_key = format!("{site_uuid}\u{1}{source}\u{1}{property_ref}");
+        if let Some(existing_uuid) = store.connection_by_key.get(&connection_key).cloned() {
+            let connection = store.analytics.get(&existing_uuid).expect("indexed connection");
+            return Ok(serde_json::json!({
+                "createAnalyticsConnection": {
+                    "analyticsConnection": Self::analytics_connection_value(connection),
+                    "replayed": true,
+                }
+            }));
+        }
+        let connection = SimAnalyticsConnection {
+            connection_uuid: format!("acon-{:016x}", self.tick()),
+            site_uuid,
+            source,
+            property_ref,
+            credential_ref,
+            mapping_notes,
+            duplicate_window_hours,
+            status: "active".to_string(),
+            revision: 0,
+        };
+        let value = Self::analytics_connection_value(&connection);
+        store
+            .connection_by_key
+            .insert(connection_key, connection.connection_uuid.clone());
+        store
+            .analytics
+            .insert(connection.connection_uuid.clone(), connection);
+        Ok(serde_json::json!({
+            "createAnalyticsConnection": { "analyticsConnection": value, "replayed": false }
+        }))
+    }
+
+    fn op_record_metrics_snapshot(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = string_arg(variables, "siteUuid").trim().to_string();
+        let source = string_arg(variables, "source").trim().to_string();
+        let timezone = string_arg(variables, "timezone").trim().to_string();
+        if site_uuid.is_empty() || source.is_empty() {
+            return Ok(Self::error_envelope(
+                "recordMetricsSnapshot",
+                Self::structured_error("CONFLICT", "siteUuid and source must be non-empty"),
+            ));
+        }
+        if timezone.is_empty() {
+            return Ok(Self::error_envelope(
+                "recordMetricsSnapshot",
+                Self::structured_error("CONFLICT", "timezone must be non-empty"),
+            ));
+        }
+        let analytics_connection_uuid =
+            string_arg(variables, "analyticsConnectionUuid").trim().to_string();
+        // `complete` and `missingSources` persist EXACTLY as
+        // reported (E-ANA-01): nulls stay absent, an empty gap list
+        // stays empty, and no completeness is ever inferred.
+        let complete = variables.get("complete").and_then(Value::as_bool);
+        let missing_sources = variables
+            .get("missingSources")
+            .and_then(Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default();
+        let window_start = Self::opt_string_arg(variables, "windowStart");
+        let window_end = Self::opt_string_arg(variables, "windowEnd");
+        let data = json_scalar_arg(variables, "data");
+        let mut store = self.locales.lock().expect("locales store");
+        if !analytics_connection_uuid.is_empty()
+            && !store.analytics.contains_key(&analytics_connection_uuid)
+        {
+            return Ok(Self::error_envelope(
+                "recordMetricsSnapshot",
+                Self::structured_error(
+                    "CONFLICT",
+                    format!("unknown analytics connection {analytics_connection_uuid:?}"),
+                ),
+            ));
+        }
+        let snapshot_hash = crate::config::content_hash(&serde_json::json!({
+            "analytics_connection_uuid": analytics_connection_uuid,
+            "complete": complete,
+            "data": data,
+            "missing_sources": missing_sources,
+            "site_uuid": site_uuid,
+            "source": source,
+            "timezone": timezone,
+            "window_end": window_end,
+            "window_start": window_start,
+        }));
+        let snapshot_key = format!(
+            "{site_uuid}\u{1}{source}\u{1}{}\u{1}{}\u{1}{snapshot_hash}",
+            window_start.clone().unwrap_or_default(),
+            window_end.clone().unwrap_or_default(),
+        );
+        if let Some(existing_uuid) = store.snapshot_by_key.get(&snapshot_key).cloned() {
+            let snapshot = store.snapshots.get(&existing_uuid).expect("indexed snapshot");
+            return Ok(serde_json::json!({
+                "recordMetricsSnapshot": {
+                    "metricsSnapshot": Self::metrics_snapshot_value(snapshot),
+                    "replayed": true,
+                }
+            }));
+        }
+        let snapshot_uuid = format!("msnp-{:016x}", self.tick());
+        let snapshot = SimMetricsSnapshot {
+            snapshot_uuid: snapshot_uuid.clone(),
+            site_uuid,
+            analytics_connection_uuid,
+            source: source.clone(),
+            window_start,
+            window_end,
+            timezone,
+            data,
+            complete: complete.unwrap_or(false),
+            missing_sources,
+            snapshot_hash,
+        };
+        let value = Self::metrics_snapshot_value(&snapshot);
+        store.snapshot_by_key.insert(snapshot_key, snapshot_uuid.clone());
+        store.snapshots.insert(snapshot_uuid.clone(), snapshot);
+        drop(store);
+        // Snapshots become valid insight evidence immediately.
+        self.improvement
+            .lock()
+            .expect("improvement store")
+            .metrics_snapshot_uuids
+            .insert(snapshot_uuid);
+        Ok(serde_json::json!({
+            "recordMetricsSnapshot": { "metricsSnapshot": value, "replayed": false }
+        }))
+    }
+
+    fn op_query_artifact_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let kind = Self::opt_string_arg(variables, "kind");
+        let (limit, page, total, items) = {
+            let store = self.locales.lock().expect("locales store");
+            let items: Vec<Value> = store
+                .artifacts
+                .values()
+                .filter(|artifact| {
+                    site_uuid.as_deref().map_or(true, |site| artifact.site_uuid == site)
+                        && kind.as_deref().map_or(true, |kind| artifact.kind == kind)
+                })
+                .map(Self::artifact_value)
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "artifactList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "artifactList": items,
+            }
+        }))
+    }
+
+    fn op_query_analytics_connection_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let (limit, page, total, items) = {
+            let store = self.locales.lock().expect("locales store");
+            let items: Vec<Value> = store
+                .analytics
+                .values()
+                .filter(|connection| {
+                    site_uuid.as_deref().map_or(true, |site| connection.site_uuid == site)
+                })
+                .map(Self::analytics_connection_value)
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "analyticsConnectionList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "analyticsConnectionList": items,
+            }
+        }))
+    }
+
+    fn op_query_metrics_snapshot_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let source = Self::opt_string_arg(variables, "source");
+        let (limit, page, total, items) = {
+            let store = self.locales.lock().expect("locales store");
+            let items: Vec<Value> = store
+                .snapshots
+                .values()
+                .filter(|snapshot| {
+                    site_uuid.as_deref().map_or(true, |site| snapshot.site_uuid == site)
+                        && source.as_deref().map_or(true, |source| snapshot.source == source)
+                })
+                .map(Self::metrics_snapshot_value)
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "metricsSnapshotList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "metricsSnapshotList": items,
+            }
+        }))
+    }
+
     fn dispatch(&self, operation: &str, variables: &Value) -> Result<Value, GatewayFailure> {
         match operation {
             "createAssistantSession" => self.op_create_assistant_session(variables),
@@ -3461,6 +4009,14 @@ impl SimulatedEngines {
             "socialPostDraftsBySite" => self.op_query_social_drafts(variables),
             "socialPostVersionsByDraft" => self.op_query_social_versions(variables),
             "socialPublicationsByVersion" => self.op_query_social_publications(variables),
+            "translationPolicyForSite" => self.op_query_translation_policy(variables),
+            "artifactList" => self.op_query_artifact_list(variables),
+            "analyticsConnectionList" => self.op_query_analytics_connection_list(variables),
+            "metricsSnapshotList" => self.op_query_metrics_snapshot_list(variables),
+            "putTranslationPolicyVersion" => self.op_put_translation_policy_version(variables),
+            "putArtifact" => self.op_put_artifact(variables),
+            "createAnalyticsConnection" => self.op_create_analytics_connection(variables),
+            "recordMetricsSnapshot" => self.op_record_metrics_snapshot(variables),
             "socialAccountsBySite" => self.op_query_social_accounts(variables),
             other => Err(GatewayFailure::UnsupportedOperation(other.to_string())),
         }
@@ -3532,9 +4088,9 @@ impl SimulatedEngines {
             .expect("acceptance persona") = on;
     }
 
-    /// Register a metrics snapshot uuid (offline scenario control: the
-    /// v0.5 measurement writer is not on the agent surface, so the
-    /// twin holds snapshots only as validated insight evidence).
+    /// Register a metrics snapshot uuid (offline scenario control:
+    /// seed evidence the same way the agent's `recordMetricsSnapshot`
+    /// write does, without the full snapshot record).
     pub fn seed_metrics_snapshot_offline(&self, snapshot_uuid: &str) {
         self.improvement
             .lock()

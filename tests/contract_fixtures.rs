@@ -28,6 +28,10 @@ use wms::gateway::website_engine::{
     CreateSocialPostDraftPayload, FreezeSocialPostVersionPayload,
     SocialAccountConnectionList, SocialPostDraftList, SocialPostVersionList,
     SocialPublicationList, Site, Tenant,
+    TranslationPolicyVersion,
+    ArtifactList, AnalyticsConnectionList, MetricsSnapshotList,
+    CreateAnalyticsConnectionPayload, PutArtifactPayload,
+    PutTranslationPolicyVersionPayload, RecordMetricsSnapshotPayload,
 };
 use wms::marketing::handoff::HandoffState;
 
@@ -284,6 +288,115 @@ fn every_fixture_matches_the_frozen_contract() {
             }
             "enhancementProposalList" => {
                 let parsed: EnhancementProposalList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "translationPolicyForSite" => {
+                // SDL single-read shape: the policy version directly.
+                let parsed: Option<TranslationPolicyVersion> = parse_payload(&payload, &name);
+                let policy = parsed.expect("checked");
+                // The engine computes the locale counts; a fixture
+                // that disagrees with its own locale lists is drift.
+                assert_eq!(
+                    policy.required_locale_count,
+                    policy
+                        .required_locales
+                        .as_ref()
+                        .map(|locales| locales.len() as i64),
+                    "{name}"
+                );
+                assert_eq!(
+                    policy.optional_locale_count,
+                    policy
+                        .optional_locales
+                        .as_ref()
+                        .map(|locales| locales.len() as i64),
+                    "{name}"
+                );
+                assert_eq!(
+                    policy.has_required_locales,
+                    policy
+                        .required_locales
+                        .as_ref()
+                        .map(|locales| !locales.is_empty()),
+                    "{name}"
+                );
+            }
+            "putTranslationPolicyVersion" => {
+                let parsed: PutTranslationPolicyVersionPayload = parse_payload(&payload, &name);
+                match &parsed.error {
+                    Some(error) => {
+                        let code = ContractErrorCode::parse(&error.code);
+                        assert_eq!(
+                            code,
+                            ContractErrorCode::RevisionConflict,
+                            "{name}"
+                        );
+                        assert!(parsed.translation_policy_version.is_none(), "{name}");
+                    }
+                    None => {
+                        assert!(parsed.translation_policy_version.is_some(), "{name}");
+                    }
+                }
+            }
+            "putArtifact" => {
+                let parsed: PutArtifactPayload = parse_payload(&payload, &name);
+                let artifact = parsed.artifact.expect("checked");
+                assert_eq!(parsed.replayed, Some(false), "{name}");
+                // Provenance binds the artifact to its policy and the
+                // exact content versions it was generated from.
+                assert!(artifact.generated_from_policy_uuid.is_some(), "{name}");
+                assert!(
+                    !artifact
+                        .generated_from_content_version_uuids
+                        .unwrap_or_default()
+                        .is_empty(),
+                    "{name}"
+                );
+            }
+            "createAnalyticsConnection" => {
+                let parsed: CreateAnalyticsConnectionPayload = parse_payload(&payload, &name);
+                let connection = parsed.analytics_connection.expect("checked");
+                assert_eq!(parsed.replayed, Some(false), "{name}");
+                // The credential is a vault-style reference, never
+                // raw key material.
+                assert!(
+                    connection.credential_ref.is_some(),
+                    "{name}"
+                );
+            }
+            "recordMetricsSnapshot" => {
+                let parsed: RecordMetricsSnapshotPayload = parse_payload(&payload, &name);
+                let snapshot = parsed.metrics_snapshot.expect("checked");
+                assert_eq!(parsed.replayed, Some(false), "{name}");
+                // E-ANA-01: complete and missingSources persist
+                // exactly as reported, verbatim.
+                assert_eq!(
+                    snapshot.complete,
+                    fixture.pointer("/request/complete").and_then(serde_json::Value::as_bool),
+                    "{name}"
+                );
+                let mut reported: Vec<String> = Vec::new();
+                if let Some(entries) =
+                    fixture.pointer("/request/missingSources").and_then(serde_json::Value::as_array)
+                {
+                    reported.extend(entries.iter().filter_map(serde_json::Value::as_str).map(str::to_string));
+                }
+                assert_eq!(
+                    snapshot.missing_sources.as_ref(),
+                    (Some(&reported) as Option<&Vec<String>>),
+                    "{name}"
+                );
+            }
+            "artifactList" => {
+                let parsed: ArtifactList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "analyticsConnectionList" => {
+                let parsed: AnalyticsConnectionList = parse_payload(&payload, &name);
+                assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+            "metricsSnapshotList" => {
+                let parsed: MetricsSnapshotList = parse_payload(&payload, &name);
                 assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
             }
             "githubRepositoryList" => {

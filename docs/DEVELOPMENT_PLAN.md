@@ -249,7 +249,7 @@ Every package is **not started**. Phase order sets product priority; provider ad
 | A-07 Performance/ops | 7 | Analytics/GEO, enhancement proposals, paused schedules and recovery sweeps | Provenance/freshness visible; no automatic content approval | Contract surface delivered (GEO observe, insight, enhancement authoring); scheduled skills and recovery sweeps not delivered | `src/performance/`; `tests/performance_flow.rs` |
 | A-08 Social | 8 | Three adapters, approval preflight, fenced dispatch and receipt reconciliation | Destination-specific approval and ambiguous-write scenarios pass | Code-complete at the contract layer; live providers not exercised | `src/social/`; `tests/social_flow.rs` |
 
-Appended 2026-12-11. Exit evidence for the delivered packages is a full `cargo test` run from this directory (last full run: all 15 suites passed, 0 failed). The remaining live gates (live Marketing intake certification, live social providers, workbench gateway session, A2A runtime, real model provider) stay stated and are enumerated in `docs/CLI_RUNBOOK.md` §8.
+Appended 2026-12-12. Exit evidence for the delivered packages is a full `cargo test` run from this directory (last full run: all 15 suites passed, 84 passed, 0 failed — largest suites: 14×2, 11, 9, 7, 6×2, 5, 3×3, 2, 1; two suites have 0 own tests, e.g. doc/lib targets). The remaining live gates (live Marketing intake certification, live social providers, workbench gateway session, A2A runtime, real model provider) stay stated and are enumerated in `docs/CLI_RUNBOOK.md` §8.
 
 ## 11. Testing, operations and completion criteria
 

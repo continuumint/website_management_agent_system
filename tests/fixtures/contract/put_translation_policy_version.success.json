@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "operation": "putTranslationPolicyVersion",
+  "request": {
+    "siteUuid": "site-offline-0001",
+    "requiredLocales": ["en", "es"],
+    "optionalLocales": ["fr"],
+    "staleAfterHours": 24,
+    "expectedRevision": 2
+  },
+  "data": {
+    "putTranslationPolicyVersion": {
+      "translationPolicyVersion": {
+        "partitionKey": "part-offline-1",
+        "policyUuid": "tpv-0000000000000003",
+        "siteUuid": "site-offline-0001",
+        "version": 3,
+        "requiredLocales": ["en", "es"],
+        "optionalLocales": ["fr"],
+        "staleAfterHours": 24,
+        "status": "active",
+        "supersededByUuid": null,
+        "requiredLocaleCount": 2,
+        "optionalLocaleCount": 1,
+        "hasRequiredLocales": true,
+        "revision": 3
+      },
+      "error": null
+    }
+  }
+}

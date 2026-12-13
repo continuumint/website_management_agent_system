@@ -37,10 +37,13 @@ use crate::assistant::{
     lead_submit::{FinalOutcome, LeadSubmitOutcome},
 };
 use crate::content::ContentRuntime;
+use crate::locales::LocalesRuntime;
 use crate::performance::PerformanceRuntime;
 use crate::social::SocialRuntime;
 use crate::gateway::Transport;
+use crate::gateway::website_engine::{ArtifactListArgs, PutTranslationPolicyVersionArgs};
 use crate::release::{phase_of, DeployRunPhase, ReleaseRuntime};
+use crate::gateway::website_engine::TranslationPolicyVersion;
 
 /// The shipped, hash-verified policy (config/policy_v1.json).
 pub const DEFAULT_POLICY_BYTES: &[u8] = include_bytes!(concat!(
@@ -112,6 +115,14 @@ pub enum Command {
     Social {
         #[command(subcommand)]
         cmd: SocialCmd,
+    },
+    /// Agent locales surface (contract v0.5, A-06): translation
+    /// policy versions, deterministic artifact generation with
+    /// provenance, and read-only cutover preflight. Generation is
+    /// replayable; cutover never auto-publishes.
+    Locales {
+        #[command(subcommand)]
+        cmd: LocalesCmd,
     },
 }
 
@@ -435,6 +446,96 @@ pub enum SocialCmd {
     },
 }
 
+/// Agent locales surface (contract v0.5, A-06). Default is preview;
+/// `--apply` executes. Cutover preflight is read-only and NEVER
+/// publishes: cutover is a human-reviewed release decision.
+#[derive(Debug, Parser)]
+pub enum LocalesCmd {
+    /// Translation policy versions: the compare-and-set pointer every
+    /// other locales command reads. `put` is preview by default and
+    /// `--apply` executes.
+    Policy {
+        #[command(subcommand)]
+        action: LocalesPolicyAction,
+    },
+    /// Generated artifacts: deterministically derived from the policy
+    /// plus the recorded content versions, published with provenance.
+    /// `generate` is preview by default; the engine dedupes by content
+    /// hash, so re-running replays.
+    Artifact {
+        #[command(subcommand)]
+        action: LocalesArtifactAction,
+    },
+    /// Cutover preflight: report required-locale coverage of the
+    /// current content versions as data. Read-only; the report never
+    /// publishes or promotes anything. Exit 0 when covered, 1 when
+    /// a required locale is missing (the gaps are in `--json`).
+    Preflight {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Locales policy actions (compare-and-set pointer surface).
+#[derive(Debug, Parser)]
+pub enum LocalesPolicyAction {
+    /// Show the site's current translation policy with the
+    /// engine-computed locale counts.
+    Get {
+        #[arg(long)]
+        site: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Supersede the translation policy (compare-and-set on the
+    /// current pointer's revision; a stale `--expected-revision` is
+    /// rejected by the engine). Default preview; `--apply` executes.
+    Put {
+        #[arg(long)]
+        site: String,
+        #[arg(long = "required")]
+        required: String,
+        #[arg(long = "optional", default_value = "")]
+        optional: String,
+        #[arg(long = "stale-after-hours")]
+        stale_after_hours: Option<i64>,
+        #[arg(long = "expected-revision")]
+        expected_revision: Option<i64>,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// Locales artifact actions (deterministic generation + provenance).
+#[derive(Debug, Parser)]
+pub enum LocalesArtifactAction {
+    /// Generate the sitemap / llms_txt / hreflang_map drafts and
+    /// publish them with provenance (`putArtifact`).
+    Generate {
+        #[arg(long)]
+        site: String,
+        #[arg(long = "origin")]
+        origin: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List generated artifacts (site/kind filters, paged).
+    List {
+        #[arg(long)]
+        site: Option<String>,
+        #[arg(long)]
+        kind: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 /// Every release write defaults to preview; `--apply` executes. The
 /// plaintext fence token persists to `<state-dir>/fence-tokens.json`
 /// and is never rendered.
@@ -681,6 +782,8 @@ pub struct Runtime {
     pub performance: PerformanceRuntime,
     /// The social runtime over the same transport (contract v0.7).
     pub social: SocialRuntime,
+    /// The locales runtime over the same transport (contract v0.5).
+    pub locales: LocalesRuntime,
     /// The offline engines when `--transport offline` (demo/test
     /// introspection); `None` for other transports.
     pub offline: Option<Arc<SimulatedEngines>>,
@@ -695,6 +798,7 @@ fn runtime_from_engines(policy: VerifiedPolicy, engines: Arc<SimulatedEngines>) 
     let release = ReleaseRuntime::new(orchestrator.website.clone(), SIM_TENANT_SECRET.to_vec());
     let performance = PerformanceRuntime::new(orchestrator.website.clone());
     let social = SocialRuntime::new(orchestrator.website.clone(), SIM_TENANT_SECRET.to_vec());
+    let locales = LocalesRuntime::new(orchestrator.website.clone());
     Runtime {
         policy,
         orchestrator,
@@ -702,6 +806,7 @@ fn runtime_from_engines(policy: VerifiedPolicy, engines: Arc<SimulatedEngines>) 
         release,
         performance,
         social,
+        locales,
         offline: Some(engines),
     }
 }
@@ -763,6 +868,7 @@ pub fn run_parsed(cli: Result<Cli, WmsError>) -> Result<CommandResult, WmsError>
         Command::Release { cmd } => run_release(&runtime, cmd),
         Command::Performance { cmd } => run_performance(&runtime, cmd),
         Command::Social { cmd } => run_social(&runtime, cmd),
+        Command::Locales { cmd } => run_locales(&runtime, cmd),
     }
 }
 
@@ -805,7 +911,285 @@ fn run_parsed_without_runtime(
         Command::Release { cmd } => run_release(&runtime, cmd),
         Command::Performance { cmd } => run_performance(&runtime, cmd),
         Command::Social { cmd } => run_social(&runtime, cmd),
+        Command::Locales { cmd } => run_locales(&runtime, cmd),
     }
+}
+
+// -- locales group -----------------------------------------------------------
+
+fn run_locales(
+    runtime: &Runtime,
+    cmd: &LocalesCmd,
+) -> Result<CommandResult, WmsError> {
+    match cmd {
+        LocalesCmd::Policy { action } => run_locales_policy(runtime, action),
+        LocalesCmd::Artifact { action } => run_locales_artifact(runtime, action),
+        LocalesCmd::Preflight { site, json } => run_locales_preflight(runtime, site, *json),
+    }
+}
+
+fn run_locales_policy(
+    runtime: &Runtime,
+    action: &LocalesPolicyAction,
+) -> Result<CommandResult, WmsError> {
+    match action {
+        LocalesPolicyAction::Get { site, json } => {
+            let tokio = tokio_blocking();
+            let policy = tokio.block_on(runtime.locales.read_policy(site))?;
+            let payload = serde_json::json!({ "policy": policy });
+            if *json {
+                return Ok(CommandResult::ok(Vec::new(), payload));
+            }
+            let lines = match &policy {
+                Some(policy) => vec![
+                    render_policy_line(policy),
+                    format!(
+                        "required=[{}] optional=[{}] counts={}+{} hasRequired={:?}",
+                        policy.required_locales.clone().unwrap_or_default().join(","),
+                        policy.optional_locales.clone().unwrap_or_default().join(","),
+                        policy.required_locale_count.unwrap_or(0),
+                        policy.optional_locale_count.unwrap_or(0),
+                        policy.has_required_locales,
+                    ),
+                ],
+                None => vec![format!("policy: none for site {site:?}")],
+            };
+            Ok(CommandResult::ok(lines, payload))
+        }
+        LocalesPolicyAction::Put { site, required, optional, stale_after_hours, expected_revision, apply, json } => {
+            let required = split_csv_list(required, "--required")?;
+            if required.is_empty() {
+                return Err(WmsError::InvalidInput(
+                    "a translation policy needs at least one required locale".to_string(),
+                ));
+            }
+            let optional = split_csv_list(optional, "--optional")?;
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: putTranslationPolicyVersion (compare-and-set on the current pointer revision)".to_string(),
+                        render_policy_plan(site, &required, &optional, *stale_after_hours, *expected_revision),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "putTranslationPolicyVersion",
+                        "siteUuid": site,
+                        "requiredLocales": required,
+                        "optionalLocales": optional,
+                        "staleAfterHours": stale_after_hours,
+                        "expectedRevision": expected_revision,
+                    }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let policy = tokio.block_on(async {
+                runtime
+                    .locales
+                    .put_policy(PutTranslationPolicyVersionArgs {
+                        site_uuid: site.clone(),
+                        required_locales: required.clone(),
+                        optional_locales: optional.clone(),
+                        stale_after_hours: *stale_after_hours,
+                        expected_revision: *expected_revision,
+                    })
+                    .await
+            })?;
+            let payload = serde_json::json!({ "policy": policy });
+            if *json {
+                return Ok(CommandResult::ok(Vec::new(), payload));
+            }
+            Ok(CommandResult::ok(
+                vec![render_policy_line(&policy)],
+                payload,
+            ))
+        }
+    }
+}
+
+fn run_locales_artifact(
+    runtime: &Runtime,
+    action: &LocalesArtifactAction,
+) -> Result<CommandResult, WmsError> {
+    match action {
+        LocalesArtifactAction::Generate { site, origin, apply, json } => {
+            if origin.trim().is_empty() {
+                return Err(WmsError::InvalidInput("--origin must be non-empty".to_string()));
+            }
+            if !*apply {
+                return Ok(CommandResult::ok(
+                    vec![
+                        preview_header(),
+                        "operation: putArtifact (deterministic drafts; engine dedupes by content hash)".to_string(),
+                        format!("site={site} origin={origin} generation=pure (policy + content versions, no engine call)"),
+                    ],
+                    serde_json::json!({
+                        "mode": "preview",
+                        "operation": "putArtifact",
+                        "siteUuid": site,
+                        "origin": origin,
+                    }),
+                ));
+            }
+            let tokio = tokio_blocking();
+            let generated = tokio.block_on(async {
+                runtime
+                    .locales
+                    .generate_artifacts(site, origin.trim_end_matches('/'))
+                    .await
+            })?;
+            let payload = serde_json::json!({
+                "siteUuid": site,
+                "artifacts": generated.iter().map(|item| serde_json::json!({
+                    "kind": item.draft.kind,
+                    "locale": item.draft.locale,
+                    "contentHash": item.draft.content_hash,
+                    "artifactUuid": item.artifact.artifact_uuid,
+                    "generatedFromContentVersionUuids": item.draft.generated_from_version_uuids,
+                    "replayed": item.replayed,
+                })).collect::<Vec<_>>(),
+            });
+            if *json {
+                return Ok(CommandResult::ok(Vec::new(), payload));
+            }
+            let mut lines = vec![format!(
+                "published {} artifact(s) for site={site}:",
+                generated.len()
+            )];
+            lines.extend(generated.iter().map(render_generated_line));
+            Ok(CommandResult::ok(lines, payload))
+        }
+        LocalesArtifactAction::List { site, kind, json } => {
+            let tokio = tokio_blocking();
+            let page = tokio.block_on(runtime.locales.artifact_list(ArtifactListArgs {
+                site_uuid: site.clone(),
+                kind: kind.clone(),
+                page_number: None,
+                limit: None,
+            }))?;
+            let items = page.artifact_list.unwrap_or_default();
+            let payload = serde_json::json!({
+                "total": page.total,
+                "artifacts": items.iter().map(|artifact| serde_json::json!({
+                    "artifactUuid": artifact.artifact_uuid,
+                    "kind": artifact.kind,
+                    "locale": artifact.locale,
+                    "contentHash": artifact.content_hash,
+                    "generatedFromPolicyUuid": artifact.generated_from_policy_uuid,
+                    "content": artifact.content,
+                })).collect::<Vec<_>>(),
+            });
+            if *json {
+                return Ok(CommandResult::ok(Vec::new(), payload));
+            }
+            let mut lines = vec![format!(
+                "artifacts total={:?} (site={:?} kind={:?}):",
+                page.total,
+                site,
+                kind,
+            )];
+            lines.extend(items.iter().map(|artifact| {
+                format!(
+                    "artifact={:?} kind={:?} locale={:?} hash={:?}",
+                    artifact.artifact_uuid.clone().unwrap_or_default(),
+                    artifact.kind.clone().unwrap_or_default(),
+                    artifact.locale.clone().unwrap_or_default(),
+                    artifact.content_hash.clone().unwrap_or_default(),
+                )
+            }));
+            Ok(CommandResult::ok(lines, payload))
+        }
+    }
+}
+
+fn run_locales_preflight(
+    runtime: &Runtime,
+    site: &str,
+    json: bool,
+) -> Result<CommandResult, WmsError> {
+    let tokio = tokio_blocking();
+    let report = tokio.block_on(runtime.locales.cutover_preflight(site))?;
+            let payload = serde_json::json!({
+                "siteUuid": report.site_uuid,
+                "policyUuid": report.policy.policy_uuid,
+                "requiredLocales": report.required_locales,
+                "coveredDocuments": report.covered_documents,
+                "gaps": report.gaps,
+                "ready": report.is_ready(),
+            });
+    if json {
+        return Ok(CommandResult::with_exit(
+            Vec::new(),
+            payload,
+            if report.is_ready() { EXIT_SUCCESS } else { EXIT_FAILURE },
+        ));
+    }
+    let mut exit_code = EXIT_SUCCESS;
+    let mut lines = vec![
+        render_policy_line(&report.policy),
+        format!(
+            "preflight: required=[{}] covered_documents={}",
+            report.required_locales.join(","),
+            report.covered_documents,
+        ),
+    ];
+    for gap in &report.gaps {
+        lines.push(format!(
+            "gap: document={:?} slug={:?} locale={:?}: {}",
+            gap.document_uuid,
+            gap.slug.clone().unwrap_or_default(),
+            gap.locale,
+            gap.reason,
+        ));
+    }
+    if report.is_ready() {
+        lines.push("preflight: all required locales covered; cutover decision stays with the human release surface".to_string());
+    } else {
+        exit_code = EXIT_FAILURE;
+        lines.push(format!(
+            "preflight: {} required-locale gap(s); publish nothing (cutover is a human decision)",
+            report.gaps.len(),
+        ));
+    }
+    Ok(CommandResult::with_exit(lines, payload, exit_code))
+}
+
+fn render_policy_plan(
+    _site: &str,
+    required: &[String],
+    optional: &[String],
+    stale_after_hours: Option<i64>,
+    expected_revision: Option<i64>,
+) -> String {
+    format!(
+        "policy: required=[{}] optional=[{}] stale_after_hours={:?} expected_revision={:?}",
+        required.join(","),
+        optional.join(","),
+        stale_after_hours,
+        expected_revision,
+    )
+}
+
+fn render_policy_line(policy: &TranslationPolicyVersion) -> String {
+    format!(
+        "policy uuid={:?} version={} revision={} status={:?}",
+        policy.policy_uuid.clone().unwrap_or_default(),
+        policy.version.unwrap_or(0),
+        policy.revision.unwrap_or(0),
+        policy.status.clone().unwrap_or_default(),
+    )
+}
+
+fn render_generated_line(item: &crate::locales::GeneratedArtifact) -> String {
+    format!(
+        "artifact={:?} kind={:?} locale={:?} hash={:?} versions={} replayed={}",
+        item.artifact.artifact_uuid.clone().unwrap_or_default(),
+        item.draft.kind,
+        item.draft.locale.clone().unwrap_or_default(),
+        item.draft.content_hash,
+        item.draft.generated_from_version_uuids.len(),
+        item.replayed,
+    )
 }
 
 fn tokio_blocking() -> tokio::runtime::Runtime {
@@ -1470,7 +1854,7 @@ fn render_content_import(batch: &ImportBatch, replayed: bool, json: bool) -> Com
         "replayed": replayed,
     });
     if json {
-        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
     }
     let lines = vec![
         format!(
@@ -1492,7 +1876,7 @@ fn render_content_document(document: &ContentDocument, json: bool) -> CommandRes
         "title": document.title,
     });
     if json {
-        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
     }
     let lines = vec![format!(
         "document={:?} revision={} slug={:?}",
@@ -1515,7 +1899,7 @@ fn render_content_version(
         "replayed": replayed,
     });
     if json {
-        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
     }
     let lines = vec![
         format!(
@@ -1544,7 +1928,7 @@ fn render_content_review(
         "requestReplayed": replayed,
     });
     if json {
-        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
     }
     let lines = vec![
         format!(
@@ -2210,7 +2594,7 @@ fn render_observation(outcome: &ObservationOutcome, json: bool) -> CommandResult
         "replayed": outcome.replayed,
     });
     if json {
-        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
     }
     let lines = vec![
         format!(
@@ -2247,7 +2631,7 @@ fn render_insight(outcome: &InsightOutcome, json: bool) -> CommandResult {
         "evidenceCount": outcome.evidence.len(),
     });
     if json {
-        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
     }
     let lines = vec![
         format!(
@@ -2282,7 +2666,7 @@ fn render_proposal(outcome: &ProposalOutcome, json: bool) -> CommandResult {
         "limitations": proposal.limitations,
     });
     if json {
-        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
     }
     let lines = vec![
         format!(
@@ -2534,7 +2918,7 @@ fn render_social_publication(publication: &SocialPublication, json: bool) -> Com
         "fenceTokenHash": publication.fence_token_hash,
     });
     if json {
-        return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
+    return CommandResult::with_exit(Vec::new(), payload, EXIT_SUCCESS);
     }
     let lines = vec![
         format!(

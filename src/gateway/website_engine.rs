@@ -602,6 +602,132 @@ pub struct DomainAssignmentList {
 /// Engine release item shape rendered as one canonical JSON string
 /// per item: every item binds its exact version (subject uuid,
 /// 64-hex content hash, exact version string).
+// ---------------------------------------------------------------------------
+// Locales/measurement row types (contract v0.5, SDL-authoritative).
+// ---------------------------------------------------------------------------
+
+/// Engine `TranslationPolicyVersionType` — the site's current policy
+/// pointer plus the engine-computed locale counts.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct TranslationPolicyVersion {
+    pub partition_key: Option<String>,
+    pub policy_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub version: Option<i64>,
+    pub required_locales: Option<Vec<String>>,
+    pub optional_locales: Option<Vec<String>>,
+    pub stale_after_hours: Option<i64>,
+    pub status: Option<String>,
+    pub superseded_by_uuid: Option<String>,
+    pub required_locale_count: Option<i64>,
+    pub optional_locale_count: Option<i64>,
+    pub has_required_locales: Option<bool>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `ArtifactType` — one generated artifact with its provenance.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct Artifact {
+    pub partition_key: Option<String>,
+    pub artifact_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub kind: Option<String>,
+    pub locale: Option<String>,
+    pub generated_from_policy_uuid: Option<String>,
+    pub generated_from_content_version_uuids: Option<Vec<String>>,
+    pub content_hash: Option<String>,
+    pub content: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `ArtifactListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ArtifactList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub artifact_list: Option<Vec<Artifact>>,
+}
+
+/// Engine `AnalyticsConnectionType` — the person-provisioned source
+/// mapping read by the agent; `credentialRef` is a reference, never
+/// key material.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct AnalyticsConnection {
+    pub partition_key: Option<String>,
+    pub connection_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub source: Option<String>,
+    pub property_ref: Option<String>,
+    pub credential_ref: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
+    pub mapping_notes: Option<Value>,
+    pub duplicate_window_hours: Option<i64>,
+    pub status: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `AnalyticsConnectionListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct AnalyticsConnectionList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub analytics_connection_list: Option<Vec<AnalyticsConnection>>,
+}
+
+/// Engine `MetricsSnapshotType` — an analytics window snapshot.
+/// `complete` and `missingSources` are persisted exactly (E-ANA-01).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct MetricsSnapshot {
+    pub partition_key: Option<String>,
+    pub snapshot_uuid: Option<String>,
+    pub site_uuid: Option<String>,
+    pub analytics_connection_uuid: Option<String>,
+    pub source: Option<String>,
+    pub window_start: Option<String>,
+    pub window_end: Option<String>,
+    pub timezone: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
+    pub data: Option<Value>,
+    pub complete: Option<bool>,
+    pub missing_sources: Option<Vec<String>>,
+    pub snapshot_hash: Option<String>,
+    pub revision: Option<i64>,
+    pub created_by: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_by: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// Engine `MetricsSnapshotListType` page envelope.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct MetricsSnapshotList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub metrics_snapshot_list: Option<Vec<MetricsSnapshot>>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseItemBinding {
@@ -1768,6 +1894,58 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             " { pageSize pageNumber total domainAssignmentList { partitionKey assignmentUuid siteUuid domain provider mappingNotes duplicateWindowHours status revision } }",
             "}"
         ),
+        // Locales/measurement surface (contract v0.5): reads and
+        // agent-allowed contract mutations only. Secret-shaped
+        // credential values are rejected engine-side; snapshots keep
+        // `complete` and `missingSources` verbatim (E-ANA-01).
+        ("translationPolicyForSite", "TranslationPolicyVersion") => concat!(
+            "query TranslationPolicyVersion($siteUuid: String!) {",
+            " translationPolicyForSite(siteUuid: $siteUuid)",
+            " { partitionKey policyUuid siteUuid version requiredLocales optionalLocales staleAfterHours status supersededByUuid requiredLocaleCount optionalLocaleCount hasRequiredLocales revision }",
+            "}"
+        ),
+        ("artifactList", "ArtifactList") => concat!(
+            "query ArtifactList($siteUuid: String, $kind: String, $pageNumber: Int, $limit: Int) {",
+            " artifactList(siteUuid: $siteUuid, kind: $kind, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total artifactList { partitionKey artifactUuid siteUuid kind locale generatedFromPolicyUuid generatedFromContentVersionUuids contentHash content revision } }",
+            "}"
+        ),
+        ("analyticsConnectionList", "AnalyticsConnectionList") => concat!(
+            "query AnalyticsConnectionList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
+            " analyticsConnectionList(siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total analyticsConnectionList { partitionKey connectionUuid siteUuid source propertyRef credentialRef mappingNotes duplicateWindowHours status revision } }",
+            "}"
+        ),
+        ("metricsSnapshotList", "MetricsSnapshotList") => concat!(
+            "query MetricsSnapshotList($siteUuid: String, $source: String, $pageNumber: Int, $limit: Int) {",
+            " metricsSnapshotList(siteUuid: $siteUuid, source: $source, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total metricsSnapshotList { partitionKey snapshotUuid siteUuid analyticsConnectionUuid source windowStart windowEnd timezone data complete missingSources snapshotHash revision } }",
+            "}"
+        ),
+        ("putTranslationPolicyVersion", "PutTranslationPolicyVersion") => concat!(
+            "mutation PutTranslationPolicyVersion($siteUuid: String!, $requiredLocales: [String]!, $optionalLocales: [String]!, $staleAfterHours: Int, $expectedRevision: Int) {",
+            " putTranslationPolicyVersion(siteUuid: $siteUuid, requiredLocales: $requiredLocales, optionalLocales: $optionalLocales, staleAfterHours: $staleAfterHours, expectedRevision: $expectedRevision)",
+            " { translationPolicyVersion { partitionKey policyUuid siteUuid version requiredLocales optionalLocales staleAfterHours status supersededByUuid requiredLocaleCount optionalLocaleCount hasRequiredLocales revision } error { code message } }",
+            "}"
+        ),
+        ("putArtifact", "PutArtifact") => concat!(
+            "mutation PutArtifact($siteUuid: String!, $kind: String!, $locale: String, $generatedFromPolicyUuid: String, $generatedFromContentVersionUuids: [String]!, $content: String!) {",
+            " putArtifact(siteUuid: $siteUuid, kind: $kind, locale: $locale, generatedFromPolicyUuid: $generatedFromPolicyUuid, generatedFromContentVersionUuids: $generatedFromContentVersionUuids, content: $content)",
+            " { artifact { partitionKey artifactUuid siteUuid kind locale generatedFromPolicyUuid generatedFromContentVersionUuids contentHash content revision } replayed error { code message } }",
+            "}"
+        ),
+        ("createAnalyticsConnection", "CreateAnalyticsConnection") => concat!(
+            "mutation CreateAnalyticsConnection($siteUuid: String!, $source: String!, $propertyRef: String!, $credentialRef: String!, $mappingNotes: JSONString, $duplicateWindowHours: Int) {",
+            " createAnalyticsConnection(siteUuid: $siteUuid, source: $source, propertyRef: $propertyRef, credentialRef: $credentialRef, mappingNotes: $mappingNotes, duplicateWindowHours: $duplicateWindowHours)",
+            " { analyticsConnection { partitionKey connectionUuid siteUuid source propertyRef credentialRef mappingNotes duplicateWindowHours status revision } replayed error { code message } }",
+            "}"
+        ),
+        ("recordMetricsSnapshot", "RecordMetricsSnapshot") => concat!(
+            "mutation RecordMetricsSnapshot($siteUuid: String!, $source: String!, $windowStart: DateTime, $windowEnd: DateTime, $timezone: String!, $data: JSONString!, $complete: Boolean!, $missingSources: [String]!, $analyticsConnectionUuid: String!) {",
+            " recordMetricsSnapshot(siteUuid: $siteUuid, source: $source, windowStart: $windowStart, windowEnd: $windowEnd, timezone: $timezone, data: $data, complete: $complete, missingSources: $missingSources, analyticsConnectionUuid: $analyticsConnectionUuid)",
+            " { metricsSnapshot { partitionKey snapshotUuid siteUuid analyticsConnectionUuid source windowStart windowEnd timezone data complete missingSources snapshotHash revision } replayed error { code message } }",
+            "}"
+        ),
         // Social surface (contract v0.7, E-09): agent-allowed ops
         // only; `linkSocialAccount` stays person-only and has no
         // document here.
@@ -1838,6 +2016,147 @@ pub fn graphql_document(operation: &str, field: &str) -> Result<&'static str, Wm
             "operation {operation} is not part of the frozen contract"
         ))
     })
+}
+
+// ---------------------------------------------------------------------------
+// Locales/measurement args and payloads (contract v0.5, SDL-exact).
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PutTranslationPolicyVersionPayload {
+    pub translation_policy_version: Option<TranslationPolicyVersion>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PutArtifactPayload {
+    pub artifact: Option<Artifact>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateAnalyticsConnectionPayload {
+    pub analytics_connection: Option<AnalyticsConnection>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecordMetricsSnapshotPayload {
+    pub metrics_snapshot: Option<MetricsSnapshot>,
+    pub replayed: Option<bool>,
+    pub error: Option<EngineErrorPayload>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationPolicyForSiteArgs {
+    pub site_uuid: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PutTranslationPolicyVersionArgs {
+    pub site_uuid: String,
+    pub required_locales: Vec<String>,
+    pub optional_locales: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_after_hours: Option<i64>,
+    /// Compare-and-set against the current policy pointer's revision;
+    /// a stale `expected_revision` is rejected by the engine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PutArtifactArgs {
+    pub site_uuid: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generated_from_policy_uuid: Option<String>,
+    pub generated_from_content_version_uuids: Vec<String>,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateAnalyticsConnectionArgs {
+    pub site_uuid: String,
+    pub source: String,
+    pub property_ref: String,
+    /// A secret *reference* (vault pointer). Raw key material of a
+    /// secret shape is rejected by the engine (CONFLICT) and is never
+    /// accepted here.
+    pub credential_ref: String,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "optional_json_string_input")]
+    pub mapping_notes: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duplicate_window_hours: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordMetricsSnapshotArgs {
+    pub site_uuid: String,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_end: Option<String>,
+    pub timezone: String,
+    #[serde(serialize_with = "json_string_input")]
+    pub data: Value,
+    /// Persisted exactly: `false` never becomes `true` engine-side
+    /// (E-ANA-01).
+    pub complete: bool,
+    /// Persisted exactly; the empty vector means no gaps.
+    pub missing_sources: Vec<String>,
+    pub analytics_connection_uuid: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalyticsConnectionListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetricsSnapshotListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -2531,6 +2850,140 @@ impl WebsiteEngineClient {
             Some(error) => Err(error.into_wms_error()),
             None => Ok((payload.social_publication, payload.replayed.unwrap_or(false))),
         }
+    }
+
+    // -- locales/measurement (contract v0.5) ---------------------------
+
+    /// Read the site's current translation policy pointer, including
+    /// the engine-computed locale counts.
+    pub async fn translation_policy_for_site(
+        &self,
+        args: TranslationPolicyForSiteArgs,
+    ) -> Result<Option<TranslationPolicyVersion>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<Option<TranslationPolicyVersion>>(
+            "translationPolicyForSite",
+            "TranslationPolicyVersion",
+            variables,
+        )
+        .await
+    }
+
+    /// Supersede or first-create the site's translation policy. The
+    /// write is a compare-and-set on the current pointer's revision;
+    /// a stale `expected_revision` fails with a structured error.
+    pub async fn put_translation_policy_version(
+        &self,
+        args: PutTranslationPolicyVersionArgs,
+    ) -> Result<Option<TranslationPolicyVersion>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<PutTranslationPolicyVersionPayload>(
+                "putTranslationPolicyVersion",
+                "PutTranslationPolicyVersion",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok(payload.translation_policy_version),
+        }
+    }
+
+    /// Write one generated artifact with its generation provenance. A
+    /// byte-identical artifact (same kind, site, locale, content
+    /// hash) replays the stored row and creates no duplicate.
+    pub async fn put_artifact(
+        &self,
+        args: PutArtifactArgs,
+    ) -> Result<(Option<Artifact>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<PutArtifactPayload>("putArtifact", "PutArtifact", variables)
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.artifact, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    /// Create one analytics source mapping. `credential_ref` must be
+    /// a vault-style reference; a secret-shaped raw credential is
+    /// rejected engine-side (CONFLICT).
+    pub async fn create_analytics_connection(
+        &self,
+        args: CreateAnalyticsConnectionArgs,
+    ) -> Result<(Option<AnalyticsConnection>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<CreateAnalyticsConnectionPayload>(
+                "createAnalyticsConnection",
+                "CreateAnalyticsConnection",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.analytics_connection, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    /// Record one analytics window snapshot. `complete` and
+    /// `missing_sources` are persisted exactly (E-ANA-01): an
+    /// incomplete snapshot with reported gap sources stays incomplete
+    /// and keeps its gaps verbatim.
+    pub async fn record_metrics_snapshot(
+        &self,
+        args: RecordMetricsSnapshotArgs,
+    ) -> Result<(Option<MetricsSnapshot>, bool), WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        let payload = self
+            .execute::<RecordMetricsSnapshotPayload>(
+                "recordMetricsSnapshot",
+                "RecordMetricsSnapshot",
+                variables,
+            )
+            .await?;
+        match payload.error {
+            Some(error) => Err(error.into_wms_error()),
+            None => Ok((payload.metrics_snapshot, payload.replayed.unwrap_or(false))),
+        }
+    }
+
+    /// List generated artifacts (site/kind filters, paged).
+    pub async fn artifact_list(
+        &self,
+        args: ArtifactListArgs,
+    ) -> Result<ArtifactList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<ArtifactList>("artifactList", "ArtifactList", variables)
+            .await
+    }
+
+    /// List person-provisioned analytics connections (paged).
+    pub async fn analytics_connection_list(
+        &self,
+        args: AnalyticsConnectionListArgs,
+    ) -> Result<AnalyticsConnectionList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<AnalyticsConnectionList>(
+                "analyticsConnectionList",
+                "AnalyticsConnectionList",
+                variables,
+            )
+            .await
+    }
+
+    /// List recorded analytics snapshots (site/source filters, paged).
+    pub async fn metrics_snapshot_list(
+        &self,
+        args: MetricsSnapshotListArgs,
+    ) -> Result<MetricsSnapshotList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<MetricsSnapshotList>("metricsSnapshotList", "MetricsSnapshotList", variables)
+            .await
     }
 
     /// Agent-allowed: reconciliation is separate fenced work; a

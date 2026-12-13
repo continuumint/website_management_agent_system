@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "operation": "putTranslationPolicyVersion",
+  "request": {
+    "siteUuid": "site-offline-0001",
+    "requiredLocales": ["en"],
+    "optionalLocales": [],
+    "expectedRevision": 1
+  },
+  "data": {
+    "putTranslationPolicyVersion": {
+      "translationPolicyVersion": null,
+      "error": {
+        "code": "REVISION_CONFLICT",
+        "message": "expectedRevision does not match the current policy pointer"
+      }
+    }
+  }
+}

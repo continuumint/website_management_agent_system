@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "operation": "metricsSnapshotList",
+  "request": { "siteUuid": "site-offline-0001", "source": "ga4" },
+  "data": {
+    "metricsSnapshotList": {
+      "pageSize": 20,
+      "pageNumber": 1,
+      "total": 1,
+      "metricsSnapshotList": [
+        {
+          "partitionKey": "part-offline-1",
+          "snapshotUuid": "msnp-0000000000000001",
+          "siteUuid": "site-offline-0001",
+          "analyticsConnectionUuid": "acon-0000000000000001",
+          "source": "ga4",
+          "windowStart": "2026-12-01T00:00:00Z",
+          "windowEnd": "2026-12-01T23:59:59Z",
+          "timezone": "UTC",
+          "data": { "pageviews": 120 },
+          "complete": false,
+          "missingSources": ["search-console"],
+          "snapshotHash": "8f9d0b53f01a5d6e7f8a9b0c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6",
+          "revision": 0
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "operation": "artifactList",
+  "request": { "siteUuid": "site-offline-0001", "kind": "sitemap" },
+  "data": {
+    "artifactList": {
+      "pageSize": 20,
+      "pageNumber": 1,
+      "total": 1,
+      "artifactList": [
+        {
+          "partitionKey": "part-offline-1",
+          "artifactUuid": "art-0000000000000001",
+          "siteUuid": "site-offline-0001",
+          "kind": "sitemap",
+          "locale": "en",
+          "generatedFromPolicyUuid": "tpv-0000000000000003",
+          "generatedFromContentVersionUuids": ["ver-0000000000000001"],
+          "contentHash": "9f2f1a1b32c1c0a1f9d0f659f0a2a2d9c4d2b8e1f0a1a8d1b2c3d4e5f6071829",
+          "content": "<urlset></urlset>",
+          "revision": 0
+        }
+      ]
+    }
+  }
+}

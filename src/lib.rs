@@ -7,6 +7,7 @@ pub mod release;
 pub mod content;
 pub mod exit_codes;
 pub mod gateway;
+pub mod locales;
 pub mod marketing;
 pub mod performance;
 pub mod social;

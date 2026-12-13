@@ -1222,3 +1222,140 @@ fn social_skills_exist_and_never_advertise_linking() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Full-SDL coverage rule (contract v0.5 wave): every Query and Mutations
+// field in the pinned SDL is either implemented on the client (a static
+// document exists) or listed in EXCLUDED_OPS with a reason. No third
+// state, in either direction, forever.
+// ---------------------------------------------------------------------------
+
+/// SDL operations the agent surface deliberately does NOT carry. Each
+/// entry is (SDL field name, reason). Extend only with a real reason:
+/// the audit test fails when an SDL op gains neither implementation
+/// nor an exclusion, and when an exclusion names no SDL field.
+const EXCLUDED_OPS: &[(&str, &str)] = &[
+    // Person-only decisions (the engine rejects agent principals
+    // with FORBIDDEN; approval arguments exist only as rejection
+    // traps for forged callers).
+    (
+        "recordContentDecision",
+        "person-only decision: deciding a content review is a human \
+         act in the workbench; the engine rejects agent principals",
+    ),
+    (
+        "acceptEnhancementProposal",
+        "person-only decision: acceptance is a human decision \
+         (HUMAN_DECISION_MUTATIONS); approvedBy exists only as a \
+         rejection trap",
+    ),
+    // Person-only provisioning (agents never perform provisioning
+    // writes; the agent reads the resulting rows through list ops).
+    (
+        "linkGithubRepository",
+        "person-only provisioning: repository mappings are recorded \
+         by persons; the agent reads githubRepositoryList",
+    ),
+    (
+        "assignDomain",
+        "person-only provisioning: domain mappings are recorded by \
+         persons; the agent reads domainAssignmentList",
+    ),
+    (
+        "linkSocialAccount",
+        "person-only provisioning: social accounts are linked by \
+         persons; the agent reads socialAccountsBySite",
+    ),
+    // Bootstrap/orchestrator surface the agent flows never consume.
+    (
+        "ping",
+        "engine liveness probe; no agent flow consumes it",
+    ),
+    (
+        "site",
+        "operator bootstrap read; agent flows address sites by uuid \
+         through their own surface operations",
+    ),
+    (
+        "siteList",
+        "operator bootstrap read; the agent never selects sites at \
+         runtime",
+    ),
+    (
+        "siteReadiness",
+        "readiness gates are enforced engine-side by beginDeployRun; \
+         the agent carries no readiness dashboard",
+    ),
+    (
+        "assistantConfigVersionsBySite",
+        "config versions are pinned at tenant bootstrap by persons; \
+         the agent activates a pinned version by uuid",
+    ),
+    (
+        "marketingConnectionsBySite",
+        "marketing connections are person-provisioned; the agent \
+         drives the named intake operations, never mapping lists",
+    ),
+    (
+        "leadHandoffList",
+        "operator reconciliation queue view; the agent reconciles \
+         one handoff by exact uuid",
+    ),
+    (
+        "stateTransitionsBySubject",
+        "engine-internal audit log; agent flows never consume \
+         transition rows",
+    ),
+];
+
+#[test]
+fn every_sdl_operation_is_implemented_or_excluded() {
+    let sdl = parse_pinned();
+    for root in [QUERY_ROOT, MUTATION_ROOT] {
+        for (field, _args, _returns) in sdl.fields(root).clone() {
+            // Graphene renders type names with a trailing `Type`
+            // suffix the payload classes drop (XListType -> XList,
+            // LeadHandoffType -> LeadHandoff): the document registry
+            // keys on the client spelling.
+            let return_type = sdl
+                .field_return(root, &field)
+                .unwrap_or_else(|| panic!("pinned SDL: {field} return type"))
+                .trim_end_matches("Type")
+                .to_string();
+            // Client documents key on the return class minus the
+            // graphene `Type` suffix (XListType -> XList), except
+            // where the registry uses the operation spelling
+            // (release items, deploy runs, document versions).
+            let mut mut_op = field.clone();
+            mut_op[0..1].make_ascii_uppercase();
+            let implemented = wms::gateway::website_engine::graphql_document(&field, &return_type)
+                .is_ok()
+                || wms::gateway::website_engine::graphql_document(&field, mut_op.as_str()).is_ok();
+            let excluded = EXCLUDED_OPS.iter().any(|(name, _)| name == &field);
+            assert!(
+                implemented || excluded,
+                "full-SDL coverage: {root} field {field:?} is neither implemented on the \
+                 client nor listed in EXCLUDED_OPS"
+            );
+            assert!(
+                !(implemented && excluded),
+                "full-SDL coverage: {root} field {field:?} is both implemented and \
+                 excluded (remove the exclusion)"
+            );
+        }
+    }
+    // Reverse direction: every exclusion must name a real SDL field
+    // on a root type, with a non-empty reason.
+    for (name, reason) in EXCLUDED_OPS {
+        assert!(
+            !reason.trim().is_empty(),
+            "full-SDL coverage: exclusion {name:?} carries no reason"
+        );
+        let in_query = sdl.fields(QUERY_ROOT).iter().any(|(field, _, _)| field == name);
+        let in_mutation = sdl.fields(MUTATION_ROOT).iter().any(|(field, _, _)| field == name);
+        assert!(
+            in_query || in_mutation,
+            "full-SDL coverage: exclusion {name:?} does not exist in the pinned SDL root types"
+        );
+    }
+}
