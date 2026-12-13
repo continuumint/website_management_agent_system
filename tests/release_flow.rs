@@ -480,3 +480,49 @@ async fn typed_renew_with_wrong_fenced_token_is_forbidden() {
     assert_eq!(phase_of(run), wms::release::DeployRunPhase::Running);
     drop(deploy_run_uuid);
 }
+/// Regression: `ReleaseRuntime::observe` signs the canonical form the
+/// engine verifies (the parsed observation object), so the runtime's
+/// own output is accepted by the twin's verification unchanged. With
+/// the old string-signed convention this test would have failed with
+/// FORBIDDEN, which is exactly what a live release run hit.
+#[tokio::test]
+async fn runtime_observation_signature_verifies_as_parsed_object() {
+    let h = harness();
+    let (version_uuid, version_hash) = pinned_version(&h, "signed-observe", "hello v1").await;
+    let bindings =
+        ReleaseRuntime::build_item_bindings(&[make_version_probe(&version_uuid, &version_hash)]);
+    let frozen = h
+        .release
+        .freeze(SITE, TARGET, "Release Observed", &bindings)
+        .await
+        .expect("freeze");
+    let manifest_uuid = frozen.manifest.manifest_uuid.clone().expect("manifest uuid");
+    let manifest_hash = frozen.manifest_hash().to_string();
+    person_approves(&h, &manifest_uuid, &manifest_hash).await;
+    let claim = h
+        .release
+        .begin_deploy_run(&manifest_uuid, &manifest_hash)
+        .await
+        .expect("begin");
+    let deploy_run_uuid = claim.run.deploy_run_uuid.clone().expect("deploy run uuid");
+
+    let observation = json!({
+        "commit": "deadbeefc0ffee",
+        "target": TARGET,
+        "bytes": 42,
+        "note": "key order must not matter to the signature",
+    });
+    let (stored, replayed) = h
+        .release
+        .observe(&deploy_run_uuid, &observation)
+        .await
+        .expect("the runtime signature must verify against the parsed-object HMAC");
+    assert!(!replayed);
+    let stored = stored.expect("typed provider deployment returned");
+    assert_eq!(
+        stored.observation_hash.as_deref(),
+        Some(wms::config::content_hash(&observation).as_str()),
+        "the twin hashes the parsed object like the live engine"
+    );
+    assert_eq!(stored.observation.as_ref(), Some(&observation));
+}

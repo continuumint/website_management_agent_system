@@ -9,13 +9,59 @@
 //! contract drift fails loudly instead of silently.
 
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use std::sync::Arc;
 
 use super::{GatewayCall, Transport};
 use crate::exit_codes::{EngineErrorPayload, WmsError};
+
+// The engine's `JSONString` scalar inputs ship as JSON *text* on the
+// wire: graphene re-parses the string (`parse_value` requires
+// `str`), so a bare JSON object in the variables map is refused.
+// Typed callers pass `Value`; these serializers emit its canonical
+// text.
+fn json_string_input<S: Serializer>(value: &Value, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&value.to_string())
+}
+
+fn optional_json_string_input<S: Serializer>(
+    value: &Option<Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(inner) => serializer.serialize_some(&inner.to_string()),
+        None => serializer.serialize_none(),
+    }
+}
+
+fn json_string_list_input<S: Serializer>(
+    values: &Vec<Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(values.iter().map(|value| value.to_string()))
+}
+fn flexible_json_value(value: Value) -> Value {
+    match value {
+        // The engine serializes `JSONString` outputs as JSON text;
+        // the offline twin returns structured JSON. Accept both.
+        Value::String(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        other => other,
+    }
+}
+
+fn optional_json_value_output<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize as _;
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(flexible_json_value(value)))
+}
 
 // ---------------------------------------------------------------------------
 // Frozen contract types (engine type modules; no invented fields).
@@ -169,6 +215,7 @@ pub struct LocaleContent {
     pub document_uuid: Option<String>,
     pub locale: Option<String>,
     pub status: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub content: Option<Value>,
     pub source: Option<String>,
     pub revision: Option<i64>,
@@ -190,6 +237,7 @@ pub struct ContentVersion {
     pub locale: Option<String>,
     pub version_no: Option<i64>,
     pub content_hash: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub content: Option<Value>,
     pub source_type: Option<String>,
     pub source_ref: Option<String>,
@@ -340,6 +388,7 @@ pub struct DeployRun {
     pub manifest_hash: Option<String>,
     pub status: Option<String>,
     pub outcome: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub evidence: Option<Value>,
     pub fence_token: Option<String>,
     pub fence_token_hash: Option<String>,
@@ -374,6 +423,7 @@ pub struct ProviderDeployment {
     pub provider_uuid: Option<String>,
     pub deploy_run_uuid: Option<String>,
     pub observation_hash: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub observation: Option<Value>,
     pub signature: Option<String>,
     pub revision: Option<i64>,
@@ -401,6 +451,7 @@ pub struct GeoObservation {
     pub status: Option<String>,
     pub observed_at: Option<String>,
     pub citation_refs: Option<Vec<String>>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub evidence_notes: Option<Value>,
     pub revision: Option<i64>,
     pub created_by: Option<String>,
@@ -433,6 +484,7 @@ pub struct ContentInsight {
     pub comparison_window_start: Option<String>,
     pub comparison_window_end: Option<String>,
     pub baseline_content_version_uuid: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub confounder_notes: Option<Value>,
     pub revision: Option<i64>,
     pub created_by: Option<String>,
@@ -464,6 +516,7 @@ pub struct EnhancementProposal {
     pub baseline_content_version_uuid: Option<String>,
     pub target_content_version_uuid: Option<String>,
     pub proposed_text: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub limitations: Option<Value>,
     pub status: Option<String>,
     pub revision: Option<i64>,
@@ -593,7 +646,10 @@ pub struct CompleteDeployRunArgs {
     /// One of the engine's `DEPLOY_OUTCOMES`: `completed`, `failed`,
     /// `unknown`.
     pub outcome: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "optional_json_string_input"
+    )]
     pub evidence: Option<Value>,
 }
 
@@ -831,6 +887,7 @@ pub struct PutContentDraftArgs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection_uuid: Option<String>,
     /// The proposed draft content; required by the frozen contract.
+    #[serde(serialize_with = "json_string_input")]
     pub content: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document_type: Option<String>,
@@ -855,7 +912,10 @@ pub struct CreateContentVersionArgs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     /// `None` snapshots the stored draft content verbatim.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "optional_json_string_input"
+    )]
     pub content: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_type: Option<String>,
@@ -869,8 +929,9 @@ pub struct CreateContentVersionArgs {
 #[serde(rename_all = "camelCase")]
 pub struct ImportShadowContentArgs {
     pub site_uuid: String,
-    /// One document entry as a raw JSON object (engine contract:
-    /// `[JSONString]` entries with at least `slug`).
+    /// One document entry (engine contract: `[JSONString]` entries
+    /// with at least `slug`).
+    #[serde(serialize_with = "json_string_list_input")]
     pub documents: Vec<Value>,
     pub pinned_commit: String,
     pub source_hash: String,
@@ -969,7 +1030,10 @@ pub struct RecordGeoObservationArgs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observed_at: Option<String>,
     /// Persisted verbatim by the engine, never interpreted.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "optional_json_string_input"
+    )]
     pub evidence_notes: Option<Value>,
 }
 
@@ -993,7 +1057,10 @@ pub struct CreateContentInsightArgs {
     pub comparison_window_end: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline_content_version_uuid: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "optional_json_string_input"
+    )]
     pub confounder_notes: Option<Value>,
 }
 
@@ -1010,7 +1077,10 @@ pub struct CreateEnhancementProposalArgs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_content_version_uuid: Option<String>,
     /// Stored verbatim with the draft; the limits of the evidence.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "optional_json_string_input"
+    )]
     pub limitations: Option<Value>,
 }
 
@@ -1134,9 +1204,11 @@ pub struct SocialPublication {
     pub status: Option<String>,
     pub outcome: Option<String>,
     pub provider_refs: Option<Vec<String>>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub observation_evidence: Option<Value>,
     pub fence_token: Option<String>,
     pub fence_token_hash: Option<String>,
+    #[serde(deserialize_with = "optional_json_value_output")]
     pub reconciliation: Option<Value>,
     pub lease_seconds: Option<i64>,
     pub lease_expires_at: Option<String>,
@@ -1248,6 +1320,7 @@ pub struct RecordSocialPublicationObservationArgs {
     pub fence_token: String,
     pub result: String,
     pub provider_refs: Vec<String>,
+    #[serde(serialize_with = "json_string_input")]
     pub observation: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
@@ -1264,7 +1337,10 @@ pub struct ReconcileSocialPublicationArgs {
     pub fence_token: String,
     pub finding: String,
     pub provider_refs: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "optional_json_string_input"
+    )]
     pub evidence: Option<Value>,
 }
 
@@ -1362,14 +1438,6 @@ pub struct ActivateAssistantConfigPayload {
     pub error: Option<EngineErrorPayload>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct LeadHandoffQueryPayload {
-    pub lead_handoff: Option<LeadHandoff>,
-    pub error: Option<EngineErrorPayload>,
-}
-
-
 // Query payloads mirror the SDL return classes directly: the single
 // read returns an optional `ContentDocument`, the list reads return
 // their `*ListType` envelope (page size, page number, total, items),
@@ -1444,12 +1512,6 @@ pub struct AppendProviderDeploymentPayload {
     pub error: Option<EngineErrorPayload>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReleaseManifestQueryPayload {
-    pub release_manifest: Option<ReleaseManifest>,
-    pub error: Option<EngineErrorPayload>,
-}
 // ---------------------------------------------------------------------------
 // Improvement/operations payloads (frozen shapes, contract v0.6).
 
@@ -1534,10 +1596,12 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             " { leadHandoff { partitionKey handoffUuid sessionUuid siteUuid marketingConnectionUuid submissionKey confirmedPayloadHmac consentPolicyVersion remoteReceiptReference recoveryState revision updatedAt } replayed error { code message } }",
             "}"
         ),
+        // SDL single-read shape: the handoff type comes back directly
+        // (no wrapper object and no payload-level error field).
         ("leadHandoff", "LeadHandoff") => concat!(
             "query LeadHandoff($handoffUuid: String!) {",
             " leadHandoff(handoffUuid: $handoffUuid)",
-            " { leadHandoff { partitionKey handoffUuid sessionUuid siteUuid marketingConnectionUuid submissionKey confirmedPayloadHmac consentPolicyVersion remoteReceiptReference recoveryState revision createdAt updatedAt } }",
+            " { partitionKey handoffUuid sessionUuid siteUuid marketingConnectionUuid submissionKey confirmedPayloadHmac consentPolicyVersion remoteReceiptReference recoveryState revision createdAt updatedAt }",
             "}"
         ),
         ("putContentDraft", "PutContentDraft") => concat!(
@@ -1567,10 +1631,12 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
         // `recordContentDecision` is deliberately absent: decisions are
         // recorded by a person in the workbench, never by this agent
         // runtime (the engine rejects agent principals FORBIDDEN).
+        // SDL single-read shape: the document type comes back
+        // directly (no wrapper object and no payload-level error).
         ("contentDocument", "ContentDocument") => concat!(
             "query ContentDocument($documentUuid: ID!) {",
             " contentDocument(documentUuid: $documentUuid)",
-            " { contentDocument { partitionKey documentUuid siteUuid collectionUuid slug title documentType source revision } }",
+            " { partitionKey documentUuid siteUuid collectionUuid slug title documentType source revision }",
             "}"
         ),
         ("contentDocumentList", "ContentDocumentList") => concat!(
@@ -1621,10 +1687,12 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             " { providerDeployment { partitionKey providerUuid deployRunUuid observationHash observation signature revision } replayed error { code message } }",
             "}"
         ),
+        // The SDL returns the manifest type directly for this read
+        // (no wrapper object and no payload-level error field).
         ("releaseManifest", "ReleaseManifest") => concat!(
             "query ReleaseManifest($manifestUuid: ID!) {",
             " releaseManifest(manifestUuid: $manifestUuid)",
-            " { releaseManifest { partitionKey manifestUuid siteUuid targetUuid title status manifestHash itemCount frozenBy frozenAt revision } }",
+            " { partitionKey manifestUuid siteUuid targetUuid title status manifestHash itemCount frozenBy frozenAt revision }",
             "}"
         ),
         ("releaseManifestList", "ReleaseManifestList") => concat!(
@@ -1718,8 +1786,8 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
         ("beginSocialPublication", "BeginSocialPublication") => concat!(
             "mutation BeginSocialPublication($versionUuid: ID!, $destination: String!, $expectedPostHash: String!) {",
             " beginSocialPublication(versionUuid: $versionUuid, destination: $destination, expectedPostHash: $expectedPostHash)",
-            " { socialPublication { partitionKey publicationUuid versionUuid destination platform postHash status fenceTokenHash leaseSeconds } replayed error { code message } }",
-            "}"
+ " { socialPublication { partitionKey publicationUuid versionUuid destination platform postHash status fenceToken fenceTokenHash leaseSeconds } replayed error { code message } }",
+"}"
         ),
         ("recordSocialPublicationObservation", "RecordSocialPublicationObservation") => concat!(
             "mutation RecordSocialPublicationObservation($publicationUuid: ID!, $fenceToken: String!, $result: String!, $providerRefs: [String]!, $observation: JSONString!, $signature: String) {",
@@ -1730,8 +1798,8 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
         ("reconcileSocialPublication", "ReconcileSocialPublication") => concat!(
             "mutation ReconcileSocialPublication($publicationUuid: ID!, $fenceToken: String!, $finding: String!, $providerRefs: [String]!, $evidence: JSONString) {",
             " reconcileSocialPublication(publicationUuid: $publicationUuid, fenceToken: $fenceToken, finding: $finding, providerRefs: $providerRefs, evidence: $evidence)",
-            " { socialPublication { partitionKey publicationUuid status outcome providerRefs reconciliation revision } error { code message } }",
-            "}"
+ " { socialPublication { partitionKey publicationUuid status outcome providerRefs observationEvidence fenceTokenHash completedAt reconciliation revision } error { code message } }",
+"}"
         ),
         ("socialPostDraftsBySite", "SocialPostDraftList") => concat!(
             "query SocialPostDraftList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
@@ -1983,14 +2051,8 @@ impl WebsiteEngineClient {
         args: LeadHandoffQueryArgs,
     ) -> Result<Option<LeadHandoff>, WmsError> {
         let variables = serde_json::to_value(args).expect("serialize args");
-        let payload = self
-            .execute::<LeadHandoffQueryPayload>("leadHandoff", "LeadHandoff", variables)
-            .await?;
-        match payload.error {
-            Some(error) => Err(error.into_wms_error()),
-            None => Ok(payload.lead_handoff),
-
-        }
+        self.execute::<Option<LeadHandoff>>("leadHandoff", "LeadHandoff", variables)
+            .await
     }
     pub async fn content_document(
         &self,

@@ -20,7 +20,7 @@ use wms::gateway::website_engine::{
 
     CreateAssistantSessionPayload, CreateSitePayload, CreateTenantPayload, DeployRunList,
     FreezeReleaseManifestPayload, GeoObservationList, GithubRepositoryList, ImportShadowContentPayload,
-    LeadHandoff, LeadHandoffQueryPayload, RecordGeoObservationPayload,
+    LeadHandoff, RecordGeoObservationPayload,
     PrepareLeadHandoffPayload, PutAssistantConfigVersionPayload, PutContentDraftPayload,
     ReleaseItemList, ReleaseManifest, ReleaseManifestList, RenewDeployLeasePayload,
     RequestContentReviewPayload, ReconcileSocialPublicationPayload,
@@ -108,7 +108,8 @@ fn every_fixture_matches_the_frozen_contract() {
                 }
             }
             "leadHandoff" => {
-                let parsed: LeadHandoffQueryPayload = parse_payload(&payload, &name);
+                // SDL single-read shape: the handoff type directly.
+                let parsed: Option<LeadHandoff> = parse_payload(&payload, &name);
                 drop(parsed);
             }
             "createTenant" => {

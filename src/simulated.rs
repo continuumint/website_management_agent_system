@@ -1042,9 +1042,11 @@ impl SimulatedEngines {
         match handoffs.get(&handoff_uuid) {
             Some(handoff) => {
                 let value = Self::handoff_value(handoff);
-                Ok(serde_json::json!({ "leadHandoff": { "leadHandoff": value } }))
+                Ok(serde_json::json!({ "leadHandoff": value }))
             }
-            None => Ok(serde_json::json!({ "leadHandoff": { "leadHandoff": null } })),
+            // SDL shape: the handoff type comes back directly; a miss
+            // is a null (or a raised error on the live engine).
+            None => Ok(serde_json::json!({ "leadHandoff": null })),
         }
     }
 
@@ -1239,7 +1241,7 @@ impl SimulatedEngines {
             .and_then(Value::as_str)
             .unwrap_or("en")
             .to_string();
-        let content = variables.get("content").cloned().unwrap_or(Value::Null);
+        let content = json_scalar_arg(variables, "content").unwrap_or(Value::Null);
         let expected_revision = Self::opt_i64(variables, "expectedRevision");
         let mut store = self.content.lock().expect("content store");
 
@@ -1398,9 +1400,7 @@ impl SimulatedEngines {
                 ),
             ));
         };
-        let content = variables
-            .get("content")
-            .cloned()
+        let content = json_scalar_arg(variables, "content")
             .filter(|value| !value.is_null())
             .unwrap_or_else(|| locale_content.content.clone());
         let (version, replayed) = self.snapshot_version(
@@ -1440,7 +1440,14 @@ impl SimulatedEngines {
             .get("documents")
             .and_then(Value::as_array)
             .cloned()
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entry| match entry {
+                Value::String(text) => serde_json::from_str(&text)
+                    .unwrap_or_else(|_| Value::String(text.clone())),
+                other => other,
+            })
+            .collect();
         if site_uuid != self.config.site_uuid {
             return Ok(Self::error_envelope(
                 "importShadowContent",
@@ -1961,12 +1968,18 @@ impl SimulatedEngines {
     }
 
     /// The provider-observation HMAC over the canonical serialization
-    /// of the observation string (engine `crypto.hmac_payload`; the
-    /// engine's observation argument is a JSONString).
+    /// of the PARSED observation (engine `crypto.hmac_payload`): the
+    /// engine verifies the signature over the object the JSONString
+    /// argument parses to, never over its wire text.
     pub fn provider_observation_hmac(secret: &[u8], observation: &str) -> String {
-        let mut mac =
-            <Hmac<Sha256> as Mac>::new_from_slice(secret).expect("HMAC accepts any key length");
-        mac.update(canonical_json(&Value::String(observation.to_string())).as_bytes());
+        let parsed: Value = serde_json::from_str(observation).unwrap_or(Value::Null);
+        Self::hmac_value(secret, &parsed)
+    }
+
+    fn hmac_value(secret: &[u8], value: &Value) -> String {
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(secret)
+            .expect("HMAC accepts any key length");
+        mac.update(canonical_json(value).as_bytes());
         let bytes = mac.finalize().into_bytes();
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     }
@@ -2347,7 +2360,7 @@ impl SimulatedEngines {
         let deploy_run_uuid = string_arg(variables, "deployRunUuid");
         let fence_token = string_arg(variables, "fenceToken");
         let outcome = string_arg(variables, "outcome");
-        let evidence = variables.get("evidence").cloned().filter(|v| !v.is_null());
+        let evidence = json_scalar_arg(variables, "evidence").filter(|v| !v.is_null());
         if outcome != "completed" && outcome != "failed" && outcome != "unknown" {
             return Ok(Self::error_envelope(
                 "completeDeployRun",
@@ -2476,7 +2489,8 @@ impl SimulatedEngines {
                 ),
             ));
         }
-        let observation_hash = content_hash(&Value::String(observation.clone()));
+        let parsed_observation: Value = serde_json::from_str(&observation).unwrap_or(Value::Null);
+        let observation_hash = content_hash(&parsed_observation);
         if let Some(existing_uuid) = release.observation_by_hash.get(&observation_hash).cloned() {
             let existing = release.observations.get(&existing_uuid).expect("indexed");
             return Ok(serde_json::json!({
@@ -2516,7 +2530,9 @@ impl SimulatedEngines {
             .manifests
             .get(&manifest_uuid)
             .map(Self::release_manifest_value);
-        Ok(serde_json::json!({ "releaseManifest": value }))
+        // SDL shape: the manifest type comes back directly; an unknown
+        // uuid is a raised miss (HTTP-level errors, no data key).
+        Ok(value.ok_or(GatewayFailure::BadEnvelope)?)
     }
 
     fn op_query_release_manifest_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
@@ -3075,7 +3091,7 @@ impl SimulatedEngines {
                 ),
             ));
         }
-        let observation = variables.get("observation").cloned().unwrap_or(Value::Null);
+        let observation = json_scalar_arg(variables, "observation").unwrap_or(Value::Null);
         let mut store = self.social.lock().expect("social store");
         let observation_hash = crate::config::content_hash(&observation);
         // The engine order at this boundary: require the row, verify
@@ -3216,7 +3232,7 @@ impl SimulatedEngines {
                 ),
             ));
         }
-        let evidence = variables.get("evidence").cloned().filter(|value| !value.is_null());
+        let evidence = json_scalar_arg(variables, "evidence").filter(|value| !value.is_null());
         let mut store = self.social.lock().expect("social store");
         let Some(publication) = store.publications.get_mut(&publication_uuid) else {
             return Ok(Self::error_envelope(
@@ -3675,7 +3691,7 @@ impl SimulatedEngines {
                         .collect()
                 })
                 .unwrap_or_default(),
-            evidence_notes: variables.get("evidenceNotes").cloned(),
+            evidence_notes: json_scalar_arg(variables, "evidenceNotes"),
             observation_hash: hash,
             partition_key: SIM_PARTITION.to_string(),
             revision: 0,
@@ -3784,7 +3800,7 @@ impl SimulatedEngines {
                 variables,
                 "baselineContentVersionUuid",
             ),
-            confounder_notes: variables.get("confounderNotes").cloned(),
+            confounder_notes: json_scalar_arg(variables, "confounderNotes"),
             metrics_snapshot_uuids,
             geo_observation_uuids,
             partition_key: SIM_PARTITION.to_string(),
@@ -3874,7 +3890,7 @@ impl SimulatedEngines {
             baseline_content_version_uuid: baseline_uuid,
             target_content_version_uuid: target_uuid,
             proposed_text,
-            limitations: variables.get("limitations").cloned(),
+            limitations: json_scalar_arg(variables, "limitations"),
             // A proposal is an evidence-bound draft routed to human
             // review; the twin never flips it to accepted on this path.
             status: "proposed".to_string(),
@@ -4215,4 +4231,14 @@ fn string_arg(variables: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string()
+}
+/// The engine's `JSONString` inputs ship as JSON *text* and are
+/// re-parsed server side; the twin accepts either spelling so typed
+/// wire calls and raw-variable callers converge on the same value.
+fn json_scalar_arg(variables: &Value, key: &str) -> Option<Value> {
+    variables.get(key).map(|value| match value {
+        Value::String(text) => serde_json::from_str(text)
+            .unwrap_or_else(|_| Value::String(text.clone())),
+        other => other.clone(),
+    })
 }

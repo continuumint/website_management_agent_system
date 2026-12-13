@@ -337,7 +337,8 @@ impl ReleaseRuntime {
 
     /// Append one HMAC-signed provider observation. The signature is
     /// the tenant HMAC over the canonical serialization of the
-    /// observation string (the engine's JSONString observation), so no
+    /// PARSED observation object (exactly what
+    /// `appendProviderDeployment` verifies server side), so no
     /// unsigned callback is ever recorded.
     pub async fn observe(
         &self,
@@ -346,7 +347,7 @@ impl ReleaseRuntime {
     ) -> Result<(Option<ProviderDeployment>, bool), WmsError> {
         let observation_str = serde_json::to_string(observation)
             .map_err(|error| WmsError::InvalidInput(format!("observation not serializable: {error}")))?;
-        let signature = hmac_sha256_hex(&self.hmac_secret, &Value::String(observation_str.clone()));
+        let signature = hmac_sha256_hex(&self.hmac_secret, observation);
         let fence_token = self.persisted_fence(deploy_run_uuid)?;
         self.client
             .append_provider_deployment(AppendProviderDeploymentArgs {
