@@ -1297,11 +1297,6 @@ const EXCLUDED_OPS: &[(&str, &str)] = &[
          drives the named intake operations, never mapping lists",
     ),
     (
-        "leadHandoffList",
-        "operator reconciliation queue view; the agent reconciles \
-         one handoff by exact uuid",
-    ),
-    (
         "stateTransitionsBySubject",
         "engine-internal audit log; agent flows never consume \
          transition rows",

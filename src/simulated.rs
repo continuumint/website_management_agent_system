@@ -31,6 +31,41 @@ use crate::marketing::intake::{IntakeError, IntakeStore};
 
 /// Simulated clock base (2026-12-10T00:00:00Z) in unix seconds.
 const SIM_TIME_BASE_SECONDS: u64 = 1796841600;
+/// Every mutation operation the twin implements; the counter behind
+/// `mutation_calls` ticks only for these.
+const TWIN_MUTATION_OPERATIONS: [&str; 31] = [
+    "createAssistantSession",
+    "expireAssistantSession",
+    "prepareLeadHandoff",
+    "recordLeadHandoffOutcome",
+    "reconcileLeadHandoff",
+    "putContentDraft",
+    "createContentVersion",
+    "importShadowContent",
+    "requestContentReview",
+    "recordContentDecision",
+    "freezeReleaseManifest",
+    "beginDeployRun",
+    "renewDeployLease",
+    "completeDeployRun",
+    "appendProviderDeployment",
+    "recordGeoObservation",
+    "createContentInsight",
+    "createEnhancementProposal",
+    "acceptEnhancementProposal",
+    "linkGithubRepository",
+    "assignDomain",
+    "createSocialPostDraft",
+    "freezeSocialPostVersion",
+    "beginSocialPublication",
+    "recordSocialPublicationObservation",
+    "reconcileSocialPublication",
+    "linkSocialAccount",
+    "putTranslationPolicyVersion",
+    "putArtifact",
+    "createAnalyticsConnection",
+    "recordMetricsSnapshot",
+];
 
 /// HMAC token-secret for the offline tenant.
 pub const SIM_TENANT_SECRET: &[u8] = b"wms-offline-fixture-tenant-secret";
@@ -610,6 +645,9 @@ pub struct SimulatedEngines {
     /// Locales/measurement state (contract v0.5, E-ANA-01) behind the
     /// same single-writer lock discipline as the content store.
     locales: Mutex<SimLocalesStore>,
+    /// Count of mutation operations this twin executed, for tests
+    /// that prove a data-only run reached no mutation.
+    mutations: AtomicU64,
 }
 
 enum OutcomeWriteError {
@@ -640,7 +678,13 @@ impl SimulatedEngines {
             social: Mutex::new(SimSocialStore::default()),
             locales: Mutex::new(SimLocalesStore::default()),
             acceptance_as_person: Mutex::new(false),
+            mutations: AtomicU64::new(0),
         }
+    }
+
+    /// Test hook: how many mutation operations the twin has run.
+    pub fn mutation_calls(&self) -> u64 {
+        self.mutations.load(Ordering::Relaxed)
     }
 
     /// Flip `recordContentDecision` to act as a human-in-the-workbench
@@ -1154,6 +1198,39 @@ impl SimulatedEngines {
             // is a null (or a raised error on the live engine).
             None => Ok(serde_json::json!({ "leadHandoff": null })),
         }
+    }
+
+    /// Engine `leadHandoffList`: handoff rows filtered by recovery
+    /// state and site (the parked-reconciliation read path).
+    fn op_query_lead_handoff_list(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let recovery_state = Self::opt_string_arg(variables, "recoveryState");
+        let site_uuid = Self::opt_string_arg(variables, "siteUuid");
+        let (limit, page, total, items) = {
+            let handoffs = self.handoffs.lock().expect("handoffs");
+            let items: Vec<Value> = handoffs
+                .values()
+                .filter(|handoff| {
+                    recovery_state
+                        .as_deref()
+                        .map_or(true, |state| handoff.recovery_state.as_str() == state)
+                        && site_uuid.as_deref().map_or(true, |site| handoff.site_uuid == site)
+                })
+                .map(Self::handoff_value)
+                .collect();
+            Self::paginate(
+                items,
+                Self::opt_i64(variables, "pageNumber"),
+                Self::opt_i64(variables, "limit"),
+            )
+        };
+        Ok(serde_json::json!({
+            "leadHandoffList": {
+                "pageSize": limit,
+                "pageNumber": page,
+                "total": total,
+                "leadHandoffList": items,
+            }
+        }))
     }
 
     // -- content governance operations (contract v0.3, E-05) --------------
@@ -3962,6 +4039,11 @@ impl SimulatedEngines {
     }
 
     fn dispatch(&self, operation: &str, variables: &Value) -> Result<Value, GatewayFailure> {
+        // Mutation accounting for the twin's test helpers only; the
+        // real gate is each operation's own agent rejection path.
+        if TWIN_MUTATION_OPERATIONS.contains(&operation) {
+            self.mutations.fetch_add(1, Ordering::Relaxed);
+        }
         match operation {
             "createAssistantSession" => self.op_create_assistant_session(variables),
             "expireAssistantSession" => self.op_expire_assistant_session(variables),
@@ -3987,6 +4069,7 @@ impl SimulatedEngines {
             "deployRunsByManifest" => self.op_query_deploy_runs(variables),
             "decisionRequestList" => self.op_query_decision_requests(variables),
             "leadHandoff" => self.op_query_lead_handoff(variables),
+            "leadHandoffList" => self.op_query_lead_handoff_list(variables),
             crate::marketing::OFFLINE_FIXTURE_INTAKE_OPERATION => self.op_intake(variables),
             crate::marketing::OFFLINE_FIXTURE_LOOKUP_OPERATION => self.op_lookup_receipt(variables),
             "recordGeoObservation" => self.op_record_geo_observation(variables),

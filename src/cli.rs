@@ -38,6 +38,7 @@ use crate::assistant::{
 };
 use crate::content::ContentRuntime;
 use crate::locales::LocalesRuntime;
+use crate::monitoring::{self, MonitoringRuntime, ScheduleState};
 use crate::performance::PerformanceRuntime;
 use crate::social::SocialRuntime;
 use crate::gateway::Transport;
@@ -123,6 +124,83 @@ pub enum Command {
     Locales {
         #[command(subcommand)]
         cmd: LocalesCmd,
+    },
+    /// Agent monitoring surface (plan §7, A-07): paused-by-default
+    /// schedules with evidence-only checks and sweeps. A run of a
+    /// schedule not enabled for this session refuses (exit 1);
+    /// enabling records the explicit operator action in
+    /// `<state-dir>/monitoring-schedules.json` (a separate state
+    /// file, like the fence-token file). Runs are data-only: they
+    /// record findings and review pointers, never a publish, a
+    /// completion, or a retry.
+    Monitoring {
+        #[command(subcommand)]
+        cmd: MonitoringCmd,
+    },
+}
+
+/// The scheduling alias spelling accepted alongside the full
+/// registered id.
+pub fn schedule_id_from_spelling(spelling: &str) -> Result<&'static str, WmsError> {
+    match spelling.trim() {
+        "freshness" | "freshness-check" => Ok(monitoring::FRESHNESS_CHECK),
+        "stale" | "stale-source-check" => Ok(monitoring::STALE_SOURCE_CHECK),
+        "sweep" | "recovery-sweep" => Ok(monitoring::RECOVERY_SWEEP),
+        other => Err(WmsError::InvalidInput(format!(
+            "unknown schedule {other:?}; expected freshness|stale|sweep or the registered id"
+        ))),
+    }
+}
+
+/// Agent monitoring commands (plan §7, A-07). Every schedule starts
+/// PAUSED; `enable`/`disable` record the explicit operator action,
+/// `run` is guarded and data-only.
+#[derive(Debug, Parser)]
+pub enum MonitoringCmd {
+    /// List registered schedules with their current state.
+    Schedules {
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Enable one schedule for this session (explicit operator
+    /// action, recorded to the monitoring state file).
+    Enable {
+        #[arg(long)]
+        schedule: String,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Disable one schedule (back to the paused default).
+    Disable {
+        #[arg(long)]
+        schedule: String,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run one schedule (freshness|stale|sweep). Refuses (exit 1)
+    /// unless the schedule is enabled for this session; an enabled
+    /// run derives its findings from recorded engine rows only.
+    Run {
+        #[arg(long)]
+        schedule: String,
+        /// Site scope; monitoring lists cover the partition when
+        /// omitted.
+        #[arg(long)]
+        site: Option<String>,
+        /// Staleness threshold in hours for `stale`; without it the
+        /// report records `not configured` (never a silent default).
+        #[arg(long = "stale-after-hours")]
+        stale_after_hours: Option<i64>,
+        #[arg(long = "state-dir", default_value = DEFAULT_STATE_DIR)]
+        state_dir: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -869,6 +947,7 @@ pub fn run_parsed(cli: Result<Cli, WmsError>) -> Result<CommandResult, WmsError>
         Command::Performance { cmd } => run_performance(&runtime, cmd),
         Command::Social { cmd } => run_social(&runtime, cmd),
         Command::Locales { cmd } => run_locales(&runtime, cmd),
+        Command::Monitoring { cmd } => run_monitoring(&runtime, cmd),
     }
 }
 
@@ -912,6 +991,7 @@ fn run_parsed_without_runtime(
         Command::Performance { cmd } => run_performance(&runtime, cmd),
         Command::Social { cmd } => run_social(&runtime, cmd),
         Command::Locales { cmd } => run_locales(&runtime, cmd),
+        Command::Monitoring { cmd } => run_monitoring(&runtime, cmd),
     }
 }
 
@@ -1779,6 +1859,237 @@ fn resolve_fence(
             "no fence token for deploy run {deploy_run_uuid}; pass --fence-token or reclaim with `wms release begin` (state dir {state_dir:?})"
         ))
     })
+}
+
+// -- monitoring group (plan §7, A-07) ----------------------------------------
+
+const MONITORING_STATE_FILE: &str = "monitoring-schedules.json";
+
+fn monitoring_state_path(state_dir: &str) -> std::path::PathBuf {
+    std::path::Path::new(state_dir).join(MONITORING_STATE_FILE)
+}
+
+/// Load the persisted schedule registry (paused by default; an absent
+/// file means every schedule is paused).
+fn load_schedule_state(state_dir: &str) -> BTreeMap<String, ScheduleState> {
+    std::fs::read_to_string(monitoring_state_path(state_dir))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Persist the schedule registry as its own state file (never the
+/// fence-token file; mode 0600 on unix).
+fn save_schedule_state(
+    state_dir: &str,
+    schedules: &BTreeMap<String, ScheduleState>,
+) -> Result<String, WmsError> {
+    let path = monitoring_state_path(state_dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            WmsError::InvalidInput(format!("state dir {state_dir:?} not creatable: {error}"))
+        })?;
+    }
+    let bytes = serde_json::to_vec_pretty(schedules).expect("schedule state serializes");
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|error| {
+                WmsError::InvalidInput(format!("schedule state {path:?} unwritable: {error}"))
+            })?;
+        file.write_all(&bytes).map_err(|error| {
+            WmsError::InvalidInput(format!("schedule state {path:?} unwritable: {error}"))
+        })?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&path, &bytes)
+        .map_err(|error| WmsError::InvalidInput(format!("schedule state {path:?} unwritable: {error}")))?;
+    Ok(path.display().to_string())
+}
+
+/// `wms monitoring`: list, enable, disable and guarded data-only runs.
+fn run_monitoring(runtime: &Runtime, cmd: &MonitoringCmd) -> Result<CommandResult, WmsError> {
+    let client = runtime.orchestrator.website.clone();
+    match cmd {
+        MonitoringCmd::Schedules { state_dir, json } => {
+            let schedules =
+                MonitoringRuntime::new(client, load_schedule_state(state_dir));
+            let registered = schedules.list_schedules();
+            let payload = serde_json::json!({ "schedules": registered });
+            if *json {
+                return Ok(CommandResult::ok(Vec::new(), payload));
+            }
+            let lines = registered
+                .iter()
+                .map(|schedule| {
+                    let state = if schedule.state.enabled {
+                        format!("enabled at {:?}", schedule.state.enabled_at)
+                    } else {
+                        "PAUSED".to_string()
+                    };
+                    format!(
+                        "schedule={} default={} state={state}",
+                        schedule.schedule_id, schedule.default_state
+                    )
+                })
+                .collect();
+            Ok(CommandResult::ok(lines, payload))
+        }
+        MonitoringCmd::Enable { schedule, state_dir, json }
+        | MonitoringCmd::Disable { schedule, state_dir, json } => {
+            let enable = matches!(cmd, MonitoringCmd::Enable { .. });
+            let schedule_id = schedule_id_from_spelling(schedule)?;
+            let schedules =
+                MonitoringRuntime::new(client, load_schedule_state(state_dir));
+            let state = if enable {
+                schedules.enable(schedule_id)?
+            } else {
+                schedules.disable(schedule_id)?
+            };
+            let state_file = save_schedule_state(state_dir, &schedules.schedule_state())?;
+            let payload = serde_json::json!({
+                "scheduleId": schedule_id,
+                "state": state,
+                "stateFile": state_file,
+            });
+            if *json {
+                return Ok(CommandResult::ok(Vec::new(), payload));
+            }
+            let rendered = if enable {
+                format!("enabled at {:?}", state.enabled_at.unwrap_or_default())
+            } else {
+                "PAUSED".to_string()
+            };
+            Ok(CommandResult::ok(
+                vec![
+                    format!("schedule={schedule_id} {rendered} (operator action recorded)"),
+                    format!("stateFile={state_file}"),
+                ],
+                payload,
+            ))
+        }
+        MonitoringCmd::Run {
+            schedule,
+            site,
+            stale_after_hours,
+            state_dir,
+            json,
+        } => {
+            let schedule_id = schedule_id_from_spelling(schedule)?;
+            let schedules =
+                MonitoringRuntime::new(client, load_schedule_state(state_dir));
+            // The guard: a paused schedule refuses with exit 1.
+            schedules.require_enabled(schedule_id)?;
+            let tokio = tokio_blocking();
+            let (lines, payload) = match schedule_id {
+                monitoring::FRESHNESS_CHECK => {
+                    let report = tokio
+                        .block_on(schedules.freshness_check(site.as_deref().unwrap_or_default()))?;
+                    if *json {
+                        return Ok(CommandResult::ok(
+                            Vec::new(),
+                            serde_json::json!({ "scheduleId": schedule_id, "report": report }),
+                        ));
+                    }
+                    let mut lines = vec![format!(
+                        "freshness-check site={:?} snapshots={}",
+                        report.site_uuid,
+                        report.snapshots.len()
+                    )];
+                    for reading in &report.snapshots {
+                        lines.push(format!(
+                            "snapshot={} source={} windowEnd={} freshness={} ageSeconds={:?}",
+                            reading.snapshot_uuid,
+                            reading.source,
+                            reading.window_end.as_deref().unwrap_or("absent"),
+                            reading.freshness,
+                            reading.age_seconds,
+                        ));
+                    }
+                    for observation in &report.observations {
+                        lines.push(format!(
+                            "observation={} status={} observedAt={} ageSeconds={:?}",
+                            observation.observation_uuid,
+                            observation.status,
+                            observation.observed_at.as_deref().unwrap_or("absent"),
+                            observation.age_seconds,
+                        ));
+                    }
+                    (lines, serde_json::json!({ "scheduleId": schedule_id, "report": report }))
+                }
+                monitoring::STALE_SOURCE_CHECK => {
+                    let report = tokio
+                        .block_on(schedules.stale_source_check(
+                            site.as_deref().unwrap_or_default(),
+                            *stale_after_hours,
+                        ))?;
+                    if *json {
+                        return Ok(CommandResult::ok(
+                            Vec::new(),
+                            serde_json::json!({ "scheduleId": schedule_id, "report": report }),
+                        ));
+                    }
+                    let mut lines = vec![format!(
+                        "stale-source-check site={:?} staleAfterHours={} flagged={}",
+                        report.site_uuid,
+                        report.stale_after_hours,
+                        report.flagged.len()
+                    )];
+                    for flag in &report.flagged {
+                        lines.push(format!(
+                            "flagged snapshot={} source={} complete={:?} missingSources={:?}",
+                            flag.snapshot_uuid,
+                            flag.source,
+                            flag.complete,
+                            flag.missing_sources,
+                        ));
+                    }
+                    (lines, serde_json::json!({ "scheduleId": schedule_id, "report": report }))
+                }
+                monitoring::RECOVERY_SWEEP => {
+                    let report = tokio.block_on(schedules.recovery_sweep(site.clone()))?;
+                    if *json {
+                        return Ok(CommandResult::ok(
+                            Vec::new(),
+                            serde_json::json!({ "scheduleId": schedule_id, "report": report }),
+                        ));
+                    }
+                    // Findings are the expected product: exit 0 with
+                    // the parked pointers listed (see the exit table).
+                    let mut lines = vec![format!(
+                        "recovery-sweep site={:?} findings={}",
+                        report.site_uuid, report.total_findings
+                    )];
+                    for finding in report
+                        .release
+                        .iter()
+                        .chain(report.social.iter())
+                        .chain(report.marketing.iter())
+                    {
+                        lines.push(format!(
+                            "finding surface={} subject={} state={}",
+                            finding.surface, finding.subject_uuid,
+                            finding.state.as_deref().unwrap_or("(recorded)")
+                        ));
+                    }
+                    (lines, serde_json::json!({ "scheduleId": schedule_id, "report": report }))
+                }
+                _ => {
+                    return Err(WmsError::InvalidInput(format!(
+                        "unreachable: schedule {schedule_id:?} is not a runnable spelling"
+                    )))
+                }
+            };
+            Ok(CommandResult::ok(lines, payload))
+        }
+    }
 }
 
 /// `--content`/`--observation`/`--evidence` value: `@file.json` reads

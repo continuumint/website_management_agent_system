@@ -966,6 +966,32 @@ pub struct ReconcileLeadHandoffArgs {
 pub struct LeadHandoffQueryArgs {
     pub handoff_uuid: String,
 }
+/// Engine `leadHandoffList` arguments (SDL-authoritative, contract
+/// v0.2/§7): parked handoffs sweep by recovery state and site.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadHandoffListArgs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// Engine `leadHandoffList` page envelope (SDL field `leadHandoffList`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct LeadHandoffList {
+    pub page_size: Option<i64>,
+    pub page_number: Option<i64>,
+    pub total: Option<i64>,
+    pub lead_handoff_list: Option<Vec<LeadHandoff>>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1922,6 +1948,12 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             " { pageSize pageNumber total metricsSnapshotList { partitionKey snapshotUuid siteUuid analyticsConnectionUuid source windowStart windowEnd timezone data complete missingSources snapshotHash revision } }",
             "}"
         ),
+        ("leadHandoffList", "LeadHandoffList") => concat!(
+            "query LeadHandoffList($recoveryState: String, $sessionUuid: String, $siteUuid: String, $pageNumber: Int, $limit: Int) {",
+            " leadHandoffList(recoveryState: $recoveryState, sessionUuid: $sessionUuid, siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { pageSize pageNumber total leadHandoffList { partitionKey handoffUuid sessionUuid siteUuid marketingConnectionUuid submissionKey confirmedPayloadHmac consentPolicyVersion remoteReceiptReference recoveryState revision createdBy createdAt updatedBy updatedAt } }",
+            "}"
+        ),
         ("putTranslationPolicyVersion", "PutTranslationPolicyVersion") => concat!(
             "mutation PutTranslationPolicyVersion($siteUuid: String!, $requiredLocales: [String]!, $optionalLocales: [String]!, $staleAfterHours: Int, $expectedRevision: Int) {",
             " putTranslationPolicyVersion(siteUuid: $siteUuid, requiredLocales: $requiredLocales, optionalLocales: $optionalLocales, staleAfterHours: $staleAfterHours, expectedRevision: $expectedRevision)",
@@ -2741,6 +2773,19 @@ impl WebsiteEngineClient {
         let variables = serde_json::to_value(args).expect("serialize args");
         self
             .execute::<DomainAssignmentList>("domainAssignmentList", "DomainAssignmentList", variables)
+            .await
+    }
+
+    /// Engine `leadHandoffList`: non-PII handoff rows filtered by
+    /// recovery state (the parked-reconciliation read path). No PII
+    /// exists on this surface; rows carry identifiers and state only.
+    pub async fn lead_handoff_list(
+        &self,
+        args: LeadHandoffListArgs,
+    ) -> Result<LeadHandoffList, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self
+            .execute::<LeadHandoffList>("leadHandoffList", "LeadHandoffList", variables)
             .await
     }
 
