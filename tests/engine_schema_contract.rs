@@ -27,7 +27,7 @@ use graphql_parser::schema::{parse_schema, Definition, Document, Type, TypeDefin
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 const PIN_HEADER_LINES: usize = 9;
-const ENGINE_COMMIT: &str = "PENDING-COMMIT";
+const ENGINE_COMMIT: &str = "e0736e5b9bb422f9facad6afe6915620cd0c2218";
 /// SHA256 prefix of the unpinned engine snapshot body (frozen contract).
 const SNAPSHOT_SHA256_PREFIX: &str = "b8c9f4c1e917dd3d";
 /// Full SHA256 of the pinned body for the byte-strict integrity check.
