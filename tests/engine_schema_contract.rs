@@ -3,7 +3,8 @@
 //! The client must not hand-mirror the engine's GraphQL surface. This
 //! module parses the pinned schema snapshot (`tests/fixtures/
 //! engine_schema_snapshot.graphql`, byte-verified against the engine
-//! snapshot at commit `b88d40db` (contract v0.7) and mechanically proves:
+//! snapshot at commit `PENDING-COMMIT` (contract v0.8; snapshot SHA256
+//! b8c9f4c1...975b) and mechanically proves:
 //! - the pinned artifact's pin header and body SHA256,
 //! - the contract v0.2 readiness addition: the `siteReadiness` query,
 //!   its exact variable argument, and the `SiteReadinessType` field set.
@@ -15,6 +16,9 @@
 //!   performance reads, the four agent-allowed mutations, the three
 //!   mutation-surface entries the AGENT must never call, and the pinned
 //!   field sets of the new payload classes.
+//! - the contract v0.8 insight-evidence addition: the
+//!   `insightEvidenceForInsight` read, its argument shape and the
+//!   pinned field set of `InsightEvidenceType`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,16 +26,16 @@ use std::path::PathBuf;
 use graphql_parser::schema::{parse_schema, Definition, Document, Type, TypeDefinition};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-const PIN_HEADER_LINES: usize = 8;
-const ENGINE_COMMIT: &str = "b88d40db";
+const PIN_HEADER_LINES: usize = 9;
+const ENGINE_COMMIT: &str = "PENDING-COMMIT";
 /// SHA256 prefix of the unpinned engine snapshot body (frozen contract).
-const SNAPSHOT_SHA256_PREFIX: &str = "b045740117bdbe8a";
+const SNAPSHOT_SHA256_PREFIX: &str = "b8c9f4c1e917dd3d";
 /// Full SHA256 of the pinned body for the byte-strict integrity check.
-const SNAPSHOT_SHA256: &str = "b045740117bdbe8aba8fd296cb8bd4ef513dce539405876138c6b22313427fcc";
+const SNAPSHOT_SHA256: &str = "b8c9f4c1e917dd3d17bc74600a74d24bebeaa1c0740bed43b24d8c339155975b";
 
-/// The frozen operation surface: eighteen mutations (v0.7) plus the eighteen
-/// contract queries (contract v0.7 extends the v0.6 surface
-/// additively with the social ops).
+/// The frozen operation surface: eighteen mutations (v0.7) plus the nineteen
+/// contract queries (contract v0.8 extends the v0.7 surface additively
+/// with the insight-evidence read).
 const FROZEN_MUTATIONS: [&str; 31] = [
     "appendProviderDeployment",
     "beginDeployRun",
@@ -65,7 +69,7 @@ const FROZEN_MUTATIONS: [&str; 31] = [
     "linkGithubRepository",
     "assignDomain",
 ];
-const FROZEN_QUERIES: [&str; 18] = [
+const FROZEN_QUERIES: [&str; 19] = [
     "deployRunsByManifest",
     "leadHandoff",
     "contentDocument",
@@ -84,6 +88,7 @@ const FROZEN_QUERIES: [&str; 18] = [
     "enhancementProposalList",
     "githubRepositoryList",
     "domainAssignmentList",
+    "insightEvidenceForInsight",
 ];
 /// Contract error codes the client must be able to surface (§0).
 const CONTRACT_ERROR_CODES: [&str; 4] = [
@@ -1093,6 +1098,7 @@ fn agent_documents_only_cover_the_allowed_operations() {
         ("socialPostVersionsByDraft", "SocialPostVersionList"),
         ("socialPublicationsByVersion", "SocialPublicationList"),
         ("socialAccountsBySite", "SocialAccountConnectionList"),
+        ("insightEvidenceForInsight", "InsightEvidence"),
     ] {
         assert!(
             wms::gateway::website_engine::graphql_document(operation, field).is_ok(),
@@ -1193,6 +1199,52 @@ fn social_surface_is_pinned_to_the_sdl() {
                 "pinned SDL: {class} lost its {field} field"
             );
         }
+    }
+}
+
+/// The contract v0.8 insight-evidence read, pinned argument shape, return
+/// class and the join-row field set the client parses.
+#[test]
+fn insight_evidence_read_is_pinned_to_the_sdl() {
+    let sdl = parse_pinned();
+
+    // Exactly the three arguments: the non-null insight uuid plus the
+    // forward-compatible page arguments the resolver ignores.
+    let args = sdl
+        .field_args(QUERY_ROOT, "insightEvidenceForInsight")
+        .unwrap_or_else(|| panic!("pinned SDL: insightEvidenceForInsight missing"));
+    for (name, ty) in [("insightUuid", "ID!"), ("pageNumber", "Int"), ("limit", "Int")] {
+        assert!(
+            args.iter().any(|(n, t)| n == name && t == ty),
+            "pinned SDL: insightEvidenceForInsight argument {name}:{ty} drifted"
+        );
+    }
+
+    // A plain list of join rows, never a page envelope: the read does
+    // not aggregate or paginate.
+    assert_eq!(
+        sdl.field_return(QUERY_ROOT, "insightEvidenceForInsight").as_deref(),
+        Some("InsightEvidenceType"),
+        "pinned SDL: insightEvidenceForInsight return class drifted"
+    );
+
+    // The join-row field set, in SDL order: the kind recorded at
+    // insertion and the referenced uuid, nothing derived.
+    let row = sdl
+        .objects
+        .get("InsightEvidenceType")
+        .unwrap_or_else(|| panic!("pinned SDL: InsightEvidenceType missing"));
+    let field_names: Vec<String> = row.iter().map(|(name, _)| name.clone()).collect();
+    let pinned: Vec<String> = ["partitionKey", "insightUuid", "evidenceType", "evidenceUuid"]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    assert_eq!(
+        field_names, pinned,
+        "pinned SDL: InsightEvidenceType field set drifted from the contract v0.8 pin"
+    );
+    for (name, raw) in row {
+        assert_eq!(raw, "String", "pinned SDL: InsightEvidenceType.{name} must be a nullable String ({raw})");
     }
 }
 

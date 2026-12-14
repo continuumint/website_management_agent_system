@@ -19,7 +19,9 @@ use wms::gateway::website_engine::{
     DecisionRequestList, DomainAssignmentList, EnhancementProposalList,
 
     CreateAssistantSessionPayload, CreateSitePayload, CreateTenantPayload, DeployRunList,
-    FreezeReleaseManifestPayload, GeoObservationList, GithubRepositoryList, ImportShadowContentPayload,
+    FreezeReleaseManifestPayload,
+    GeoObservationList, GithubRepositoryList, ImportShadowContentPayload,
+    InsightEvidence,
     LeadHandoff, RecordGeoObservationPayload,
     PrepareLeadHandoffPayload, PutAssistantConfigVersionPayload, PutContentDraftPayload,
     ReleaseItemList, ReleaseManifest, ReleaseManifestList, RenewDeployLeasePayload,
@@ -285,6 +287,40 @@ fn every_fixture_matches_the_frozen_contract() {
             "contentInsightList" => {
                 let parsed: ContentInsightList = parse_payload(&payload, &name);
                 assert!(parsed.total.unwrap_or(0) >= 1, "{name}");
+            }
+
+            "insightEvidenceForInsight" => {
+                let parsed: Vec<InsightEvidence> = parse_payload(&payload, &name);
+                let requested = fixture
+                    .pointer("/request/insightUuid")
+                    .and_then(serde_json::Value::as_str)
+                    .expect("insightUuid requested");
+                if name.ends_with(".foreign_tenant.json") {
+                    // RLS on the join table: a foreign-partition
+                    // insight uuid yields no rows, never an error.
+                    assert!(parsed.is_empty(), "{name}: foreign insight leaked evidence");
+                    continue;
+                }
+                assert!(!parsed.is_empty(), "{name}");
+                for row in &parsed {
+                    assert_eq!(row.insight_uuid.as_deref(), Some(requested), "{name}");
+                    // Join rows carry the kind recorded at insertion
+                    // and the referenced uuid; nothing is aggregated.
+                    assert!(
+                        matches!(row.evidence_type.as_deref(), Some("metrics_snapshot" | "geo_observation")),
+                        "{name}: unknown evidence type {:?}",
+                        row.evidence_type
+                    );
+                    assert!(row.evidence_uuid.is_some(), "{name}");
+                    assert!(row.partition_key.is_some(), "{name}");
+                }
+                let mut kinds: Vec<&str> = parsed
+                    .iter()
+                    .map(|row| row.evidence_type.as_deref().expect("checked"))
+                    .collect();
+                kinds.sort();
+                kinds.dedup();
+                assert_eq!(kinds, ["geo_observation", "metrics_snapshot"], "{name}");
             }
             "enhancementProposalList" => {
                 let parsed: EnhancementProposalList = parse_payload(&payload, &name);

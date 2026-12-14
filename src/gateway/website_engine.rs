@@ -503,6 +503,20 @@ pub struct ContentInsightList {
     pub content_insight_list: Option<Vec<ContentInsight>>,
 }
 
+/// Engine `InsightEvidenceType` (contract v0.8): one row of the
+/// insight/evidence join, as recorded at `createContentInsight` time.
+/// `evidence_type` is `metrics_snapshot` or `geo_observation`;
+/// `evidence_uuid` names the referenced snapshot or observation. The
+/// read never aggregates across rows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct InsightEvidence {
+    pub partition_key: Option<String>,
+    pub insight_uuid: Option<String>,
+    pub evidence_type: Option<String>,
+    pub evidence_uuid: Option<String>,
+}
+
 /// Engine `EnhancementProposalType`. `status` stays `proposed`: a
 /// proposal is an evidence-bound draft routed to human review; it is
 /// never accepted or applied on any agent surface.
@@ -1123,6 +1137,18 @@ pub struct GeoObservationListArgs {
 pub struct ContentInsightListArgs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub site_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InsightEvidenceForInsightArgs {
+    pub insight_uuid: String,
+    /// Accepted by the engine's v0.8 field for forward compatibility
+    /// and ignored: the read returns every row of one insight.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_number: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1900,6 +1926,12 @@ fn document(operation: &str, field: &str) -> Option<&'static str> {
             "query ContentInsightList($siteUuid: String, $pageNumber: Int, $limit: Int) {",
             " contentInsightList(siteUuid: $siteUuid, pageNumber: $pageNumber, limit: $limit)",
             " { pageSize pageNumber total contentInsightList { partitionKey insightUuid siteUuid hypothesis baselineWindowStart baselineWindowEnd comparisonWindowStart comparisonWindowEnd baselineContentVersionUuid confounderNotes revision } }",
+            "}"
+        ),
+        ("insightEvidenceForInsight", "InsightEvidence") => concat!(
+            "query InsightEvidenceForInsight($insightUuid: ID!, $pageNumber: Int, $limit: Int) {",
+            " insightEvidenceForInsight(insightUuid: $insightUuid, pageNumber: $pageNumber, limit: $limit)",
+            " { partitionKey insightUuid evidenceType evidenceUuid }",
             "}"
         ),
         ("enhancementProposalList", "EnhancementProposalList") => concat!(
@@ -2741,6 +2773,24 @@ impl WebsiteEngineClient {
         let variables = serde_json::to_value(args).expect("serialize args");
         self.execute::<ContentInsightList>("contentInsightList", "ContentInsightList", variables)
             .await
+    }
+
+    /// The evidence join rows of one content insight, ordered by
+    /// `evidence_type` then `evidence_uuid`. A `insightUuid` outside
+    /// the caller's tenant partition (or unknown to it) yields no
+    /// rows: RLS on the join table hides them. `page_number`/`limit`
+    /// are accepted and ignored; the set per insight is small.
+    pub async fn insight_evidence_for_insight(
+        &self,
+        args: InsightEvidenceForInsightArgs,
+    ) -> Result<Vec<InsightEvidence>, WmsError> {
+        let variables = serde_json::to_value(args).expect("serialize args");
+        self.execute::<Vec<InsightEvidence>>(
+            "insightEvidenceForInsight",
+            "InsightEvidence",
+            variables,
+        )
+        .await
     }
 
     pub async fn enhancement_proposal_list(

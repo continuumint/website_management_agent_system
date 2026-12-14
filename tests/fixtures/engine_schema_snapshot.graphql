@@ -1,5 +1,6 @@
 # Pinned contract artifact: engine-side GraphQL schema snapshot (contract check).
-# Pinned at engine commit b88d40db (contract v0.7); SHA256 of the snapshot body below: b045740117bdbe8aba8fd296cb8bd4ef513dce539405876138c6b22313427fcc.
+# Pinned at engine commit PENDING-COMMIT (contract v0.8); SHA256 b8c9f4c1e917dd3d17bc74600a74d24bebeaa1c0740bed43b24d8c339155975b.
+# Prior pin: engine commit b88d40db (contract v0.7); SHA256 b045740117bdbe8aba8fd296cb8bd4ef513dce539405876138c6b22313427fcc.
 # Prior pin: engine commit e71d4df (contract v0.6); SHA256 0b6f69b8b4675902bf204589c04cf986dc99f3dbc1b2a0b2d8a6a8ad719f6857.
 # Prior pin: engine commit df26a580 (contract v0.4); SHA256 ea9bd0baabc4b7bd70e1eee4838e48fbc6a346fe29e928d53c81185f11513951.
 # Prior pin: engine commit a2cc5361 (contract v0.3); SHA256 20fdc02e52d6976cb7089894092830dd960bd877060ba759eebb846c8691fdf5.
@@ -718,6 +719,25 @@ type SocialPublicationListType {
   socialPublicationList: [SocialPublicationType]
 }
 
+"""
+Insight evidence join row (E-08, phase 7, read surface v0.8).
+
+The join table carries the multi-source evidence support recorded
+at ``createContentInsight`` time: every insight is supported by
+many MetricsSnapshot rows AND many GEOObservation rows (the single
+FK cannot span two parents, so the explicit join stores the
+``evidence_type`` and the referenced uuid verbatim). The resolver
+runs through the standard tenant-scoped session; RLS on
+``wme_insight_evidence`` (installed in migration 0006) ensures a
+foreign-partition ``insightUuid`` returns no rows.
+"""
+type InsightEvidenceType {
+  partitionKey: String
+  insightUuid: String
+  evidenceType: String
+  evidenceUuid: String
+}
+
 type Query {
   ping: String
   siteReadiness(siteId: ID!): SiteReadinessType
@@ -745,6 +765,7 @@ type Query {
   enhancementProposalList(siteUuid: String, status: String, pageNumber: Int, limit: Int): EnhancementProposalListType
   githubRepositoryList(siteUuid: String, pageNumber: Int, limit: Int): GithubRepositoryListType
   domainAssignmentList(siteUuid: String, pageNumber: Int, limit: Int): DomainAssignmentListType
+  insightEvidenceForInsight(insightUuid: ID!, pageNumber: Int, limit: Int): [InsightEvidenceType]
   socialPostDraftsBySite(siteUuid: String, pageNumber: Int, limit: Int): SocialPostDraftListType
   socialPostVersionsByDraft(draftUuid: ID!, pageNumber: Int, limit: Int): SocialPostVersionListType
   socialPublicationsByVersion(versionUuid: ID!, pageNumber: Int, limit: Int): SocialPublicationListType

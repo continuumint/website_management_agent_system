@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use wms::cli::run_args_with;
 use wms::gateway::website_engine::{
     ContentDocumentVersionsArgs, CreateContentInsightArgs, CreateEnhancementProposalArgs,
-    GeoObservationListArgs, RecordGeoObservationArgs, WebsiteEngineClient,
+    GeoObservationListArgs, InsightEvidenceForInsightArgs, RecordGeoObservationArgs,
+    WebsiteEngineClient,
 };
 use wms::gateway::{GatewayCall, Transport};
 use wms::exit_codes::{EXIT_FAILURE, EXIT_SUCCESS};
@@ -131,6 +132,89 @@ fn baseline_version(engines: &Arc<SimulatedEngines>) -> (String, String, String)
 }
 
 #[test]
+fn insight_evidence_for_insight_returns_recorded_rows() {
+    let engines = shared_engines();
+    let client = client_of(&engines);
+    let tokio = tokio_rt();
+    engines.seed_metrics_snapshot_offline("ms-0001");
+    let (observation, _replayed) = tokio
+        .block_on(client.record_geo_observation(RecordGeoObservationArgs {
+            site_uuid: SITE.to_string(),
+            query_cohort: "cohort".to_string(),
+            status: "cited".to_string(),
+            citation_refs: vec!["ref-1".to_string()],
+            locale: None,
+            surface: None,
+            observed_at: None,
+            evidence_notes: None,
+        }))
+        .expect("observation");
+    let observation_uuid = observation.expect("observation row").observation_uuid.expect("uuid");
+    let outcome = tokio
+        .block_on(client.create_content_insight(CreateContentInsightArgs {
+            site_uuid: SITE.to_string(),
+            hypothesis: "h".to_string(),
+            geo_observation_uuids: vec![observation_uuid.clone()],
+            metrics_snapshot_uuids: vec!["ms-0001".to_string()],
+            baseline_window_start: None,
+            baseline_window_end: None,
+            comparison_window_start: None,
+            comparison_window_end: None,
+            baseline_content_version_uuid: None,
+            confounder_notes: None,
+        }))
+        .expect("insight");
+    let insight_uuid = outcome.expect("insight row").insight_uuid.expect("uuid");
+    // The twin handler sorts by evidence_type then uuid; the read
+    // carries page arguments but ignores them.
+    let rows = tokio
+        .block_on(client.insight_evidence_for_insight(
+            InsightEvidenceForInsightArgs {
+                insight_uuid: insight_uuid.clone(),
+                page_number: Some(1),
+                limit: Some(99),
+            },
+        ))
+        .expect("read");
+    assert_eq!(rows.len(), 2, "two kinds bound");
+    let kinds: Vec<&str> = rows
+        .iter()
+        .map(|row| row.evidence_type.as_deref().expect("kind"))
+        .collect();
+    assert_eq!(kinds, ["geo_observation", "metrics_snapshot"]);
+    assert_eq!(rows[0].evidence_uuid.as_deref(), Some(observation_uuid.as_str()));
+    assert_eq!(rows[1].evidence_uuid.as_deref(), Some("ms-0001"));
+    for row in &rows {
+        assert_eq!(row.insight_uuid.as_deref(), Some(insight_uuid.as_str()));
+        assert!(row.partition_key.is_some());
+    }
+}
+
+#[test]
+fn insight_evidence_for_insight_hides_foreign_partition_rows() {
+    let engines = shared_engines();
+    let client = client_of(&engines);
+    let tokio = tokio_rt();
+    engines.seed_foreign_partition_insight_evidence(
+        "ins-foreign-0001",
+        &["ms-foreign"],
+        &["geo-foreign"],
+    );
+    let rows = tokio
+        .block_on(client.insight_evidence_for_insight(
+            InsightEvidenceForInsightArgs {
+                insight_uuid: "ins-foreign-0001".to_string(),
+                page_number: None,
+                limit: None,
+            },
+        ))
+        .expect("read");
+    // RLS on the join table: the twin's foreign seed is invisible
+    // to the sim-partition read, just like the engine hides the
+    // other tenant's rows.
+    assert!(rows.is_empty(), "foreign partition leaked {rows:?}");
+}
+
 fn full_insight_chain_observation_to_proposal() {
     let engines = shared_engines();
     let (_document, version_uuid, _hash) = baseline_version(&engines);

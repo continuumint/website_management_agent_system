@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "operation": "insightEvidenceForInsight",
+  "request": { "insightUuid": "ins-foreign-0001" },
+  "data": {
+    "insightEvidenceForInsight": []
+  }
+}

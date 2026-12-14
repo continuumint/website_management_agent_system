@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "operation": "insightEvidenceForInsight",
+  "request": { "insightUuid": "ins-0001" },
+  "data": {
+    "insightEvidenceForInsight": [
+      {
+        "partitionKey": "part-offline-0001",
+        "insightUuid": "ins-0001",
+        "evidenceType": "geo_observation",
+        "evidenceUuid": "geo-0001"
+      },
+      {
+        "partitionKey": "part-offline-0001",
+        "insightUuid": "ins-0001",
+        "evidenceType": "metrics_snapshot",
+        "evidenceUuid": "ms-0001"
+      }
+    ]
+  }
+}

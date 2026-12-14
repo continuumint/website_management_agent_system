@@ -307,6 +307,14 @@ struct SimEnhancementProposal {
     ordinal: u64,
 }
 
+/// One `wme_insight_evidence` join row (contract v0.8 read): the
+/// evidence kind recorded at insertion plus the referenced uuid.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct SimInsightEvidence {
+    evidence_type: String,
+    evidence_uuid: String,
+}
+
 /// Improvement/operations state (contract v0.6, E-08): observations
 /// replay on their observation hash, insights bind evidence, and
 /// proposals stay drafts until a person accepts them.
@@ -315,6 +323,9 @@ struct SimImprovementStore {
     observations: BTreeMap<String, SimGeoObservation>,
     observation_by_hash: BTreeMap<String, String>,
     insights: BTreeMap<String, SimContentInsight>,
+    /// Insight evidence join rows keyed by (partition, insight uuid):
+    /// the read is scoped to the serving partition, as RLS is.
+    evidence_rows: BTreeMap<(String, String), Vec<SimInsightEvidence>>,
     proposals: BTreeMap<String, SimEnhancementProposal>,
     /// Metrics snapshot uuids registered as valid evidence (scenario
     /// control; see `seed_metrics_snapshot_offline`).
@@ -4080,6 +4091,7 @@ impl SimulatedEngines {
             "assignDomain" => self.op_provisioning_guard("assignDomain"),
             "geoObservationList" => self.op_query_geo_observation_list(variables),
             "contentInsightList" => self.op_query_content_insight_list(variables),
+            "insightEvidenceForInsight" => self.op_query_insight_evidence_for_insight(variables),
             "enhancementProposalList" => self.op_query_enhancement_proposal_list(variables),
             "githubRepositoryList" => self.op_query_github_repository_list(variables),
             "domainAssignmentList" => self.op_query_domain_assignment_list(variables),
@@ -4210,6 +4222,33 @@ impl SimulatedEngines {
                 ordinal: self.tick(),
             },
         );
+    }
+
+    /// Plant evidence join rows for a FOREIGN tenant partition's
+    /// insight (offline scenario control: the twin serves one
+    /// partition, so a same-uuid insight of another tenant is only
+    /// distinguishable when planted).
+    pub fn seed_foreign_partition_insight_evidence(
+        &self,
+        insight_uuid: &str,
+        metrics_snapshot_uuids: &[&str],
+        geo_observation_uuids: &[&str],
+    ) {
+        let mut rows = Vec::new();
+        for (evidence_type, uuids) in [
+            ("metrics_snapshot", metrics_snapshot_uuids),
+            ("geo_observation", geo_observation_uuids),
+        ] {
+            rows.extend(uuids.iter().map(|uuid| SimInsightEvidence {
+                evidence_type: evidence_type.to_string(),
+                evidence_uuid: (*uuid).to_string(),
+            }));
+        }
+        self.improvement
+            .lock()
+            .expect("improvement store")
+            .evidence_rows
+            .insert(("part-foreign-9".to_string(), insight_uuid.to_string()), rows);
     }
 
     fn geo_observation_value(observation: &SimGeoObservation) -> Value {
@@ -4427,8 +4466,19 @@ impl SimulatedEngines {
                 }
             }
         }
+        let insight_uuid = format!("ins-{:016x}", self.tick());
+        let evidence_rows = store.evidence_rows.entry((SIM_PARTITION.to_string(), insight_uuid.clone())).or_default();
+        for (evidence_type, uuids) in [
+            ("metrics_snapshot", &metrics_snapshot_uuids),
+            ("geo_observation", &geo_observation_uuids),
+        ] {
+            evidence_rows.extend(uuids.iter().map(|uuid| SimInsightEvidence {
+                evidence_type: evidence_type.to_string(),
+                evidence_uuid: uuid.clone(),
+            }));
+        }
         let insight = SimContentInsight {
-            insight_uuid: format!("ins-{:016x}", self.tick()),
+            insight_uuid,
             site_uuid: string_arg(variables, "siteUuid"),
             hypothesis,
             baseline_window_start: baseline_start,
@@ -4452,6 +4502,33 @@ impl SimulatedEngines {
             .insert(insight.insight_uuid.clone(), insight);
         Ok(serde_json::json!({
             "createContentInsight": { "contentInsight": value }
+        }))
+    }
+
+    fn op_query_insight_evidence_for_insight(&self, variables: &Value) -> Result<Value, GatewayFailure> {
+        let insight_uuid = string_arg(variables, "insightUuid");
+        let store = self.improvement.lock().expect("improvement store");
+        // `pageNumber`/`limit` are accepted and ignored, like the
+        // engine's resolver; rows come back in its order.
+        let mut rows = store
+            .evidence_rows
+            .get(&(SIM_PARTITION.to_string(), insight_uuid.clone()))
+            .cloned()
+            .unwrap_or_default();
+        rows.sort();
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "partitionKey": SIM_PARTITION,
+                    "insightUuid": &insight_uuid,
+                    "evidenceType": row.evidence_type,
+                    "evidenceUuid": row.evidence_uuid,
+                })
+            })
+            .collect();
+        Ok(serde_json::json!({
+            "insightEvidenceForInsight": rows
         }))
     }
 
