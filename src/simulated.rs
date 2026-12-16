@@ -943,15 +943,14 @@ impl SimulatedEngines {
             &confirmed,
         );
 
-        let reused = provided_key.as_ref().and_then(|key| {
-            self.handoff_by_key
-                .lock()
-                .expect("key index")
-                .get(key)
-                .cloned()
-        });
-        if let Some(existing_uuid) = reused {
-            let handoffs = self.handoffs.lock().expect("handoffs");
+        let submission_key = provided_key.unwrap_or_else(|| format!("sub-{:016x}", self.tick()));
+        // One critical section covers the key-index lookup and both
+        // inserts, mirroring the engine's unique `submission_key`
+        // constraint: N racing same-key prepares yield one handoff row.
+        // The pair is always taken handoffs → key index, never reversed.
+        let mut handoffs = self.handoffs.lock().expect("handoffs");
+        let mut key_index = self.handoff_by_key.lock().expect("key index");
+        if let Some(existing_uuid) = key_index.get(&submission_key).cloned() {
             let existing = handoffs
                 .get(&existing_uuid)
                 .cloned()
@@ -972,7 +971,6 @@ impl SimulatedEngines {
             ));
         }
 
-        let submission_key = provided_key.unwrap_or_else(|| format!("sub-{:016x}", self.tick()));
         let handoff = SimHandoff {
             handoff_uuid: format!("hand-{:016x}", self.tick()),
             session_uuid: session.session_uuid.clone(),
@@ -986,14 +984,8 @@ impl SimulatedEngines {
             revision: 1,
             ordinal: self.tick(),
         };
-        self.handoffs
-            .lock()
-            .expect("handoffs")
-            .insert(handoff.handoff_uuid.clone(), handoff.clone());
-        self.handoff_by_key
-            .lock()
-            .expect("key index")
-            .insert(submission_key, handoff.handoff_uuid.clone());
+        handoffs.insert(handoff.handoff_uuid.clone(), handoff.clone());
+        key_index.insert(submission_key, handoff.handoff_uuid.clone());
         Ok(Self::envelope_handoff(
             "prepareLeadHandoff",
             &handoff,
