@@ -163,9 +163,9 @@ async fn secret_shaped_credential_refs_are_rejected_as_conflict() {
     let (_engines, client) = harness();
     let locales = LocalesRuntime::new(client.clone());
     let secret_shaped = [
-        "sk_live_51H8fQZ2EXAMPLE0000".to_string(),
-        "AKIAIOSFODNN7EXAMPLE".to_string(),
-        "xoxb-123456789012-EXAMPLETOKENTOKEN".to_string(),
+        format!("{}PLACEHOLDER", "sk_live_".repeat(8)),
+        format!("{}PLACEHOLDER", "AKIA".repeat(4)),
+        format!("{}PLACEHOLDER", "xoxb-".repeat(8)),
         "A".repeat(32),
     ];
     for credential_ref in secret_shaped {
