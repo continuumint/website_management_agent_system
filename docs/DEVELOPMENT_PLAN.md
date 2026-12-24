@@ -1,7 +1,9 @@
 # Website Management Agent System — Development Plan
 
-**Status:** Delivered through phases 0–1 as the Rust `wms` runtime, plus the content (A-04), release (A-05), performance (A-07 surface) and social contract layers (A-08). NOT delivered: live Marketing intake, live social providers, live gateway session for the workbench, A2A runtime, real model provider. State per package in §10; operator runbook in `docs/CLI_RUNBOOK.md`.
-**Version:** 1.1 · **Date:** December 10, 2026 · Runtime changed from Python to Rust in this revision (see §1)
+**Status:** The Rust `wms` CLI runs offline workflows. `src/cli.rs` rejects `--transport live` before dispatch. The HTTP client library and the Workbench's authenticated session do not establish a live agent. See the [delivery plan](../../DEVELOPMENT_PLAN.md) and [CLI runbook](CLI_RUNBOOK.md).
+
+**Version:** 1.2 · **Date:** December 23, 2026
+
 **Project:** `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system`
 
 ## 1. Purpose and references
@@ -235,21 +237,31 @@ Do not retry an ambiguous write simply because a lease expired. Use provider ide
 
 ## 10. Delivery backlog
 
-Every package is **not started**. Phase order sets product priority; provider ad certification does not block independent content implementation. *(Appended 2026-12-11: superseded above by the delivered-state column and annotations; original planning text retained.)*
+Prioritize A-00–A-02. Keep live mode blocked by default. First demonstrate a scoped, read-only gateway call in an authorized test environment. Then connect the visitor relay and approved model to synthetic data. Enable submission only against a certified Marketing contract. Prove that a timeout leads to lookup by the original key, never a second submission under a new key.
 
-| Package | System phase | Deliverables | Exit evidence | State (2026-12-11) | Evidence pointer |
+| Package | System phase | Deliverables | Exit evidence | Implementation and limits | Evidence pointer |
 |---|---|---|---|---|---|
-| A-00 Contracts | 0 | Gateway clients/fixtures, reference revisions, capability matrix and model/privacy decisions | Compatible identity, session and Marketing contracts accepted | Code delivered | `src/gateway/`, `src/config.rs`, `src/exit_codes.rs`; `tests/contract_fixtures.rs`, `tests/engine_schema_contract.rs` |
-| A-01 Assistant | 1 | Approved retrieval, disclosure, structured fields, confirmation, budgets, abuse controls | Quality evaluation, accessible fallback and tenant/session adversarial checks pass | Code delivered (offline model surface; no live provider) | `src/assistant/`; `tests/assistant_flow.rs` |
-| A-02 Local lead delivery | 1 | Stable handoff, receipt lookup, restart/timeout recovery and redaction | Concurrent same-key tests, durable receipt and zero CRM dispatch proven | Code delivered against offline fixtures; live intake gated on Marketing certification (ANALYSIS_AND_KICKOFF §4.3) | `src/marketing/`; `tests/handoff_state_machine.rs`, `tests/intake_concurrency.rs`, `tests/reconcile_flow.rs` |
+| A-00 Contracts | 0 | Gateway clients/fixtures, reference revisions, capability matrix and model/privacy decisions | Compatible identity, session and Marketing contracts accepted | Typed clients and v0.8 fixture available; `src/cli.rs` is 3572 lines, `src/main.rs` is 27 lines; gateway integration and privacy approval pending | `src/gateway/`, `src/config.rs`, `src/exit_codes.rs`; `tests/contract_fixtures.rs`, `tests/engine_schema_contract.rs` |
+| A-01 Assistant | 1 | Approved retrieval, disclosure, structured fields, confirmation, budgets, abuse controls | Quality evaluation, accessible fallback and tenant/session adversarial checks pass | Code delivered against offline fixtures; `src/assistant/` covers knowledge answer, model, pin, session, lead review/submit/reconcile; no live provider | `src/assistant/`; `tests/assistant_flow.rs` |
+| A-02 Local lead delivery | 1 | Stable handoff, receipt lookup, restart/timeout recovery and redaction | Concurrent same-key tests, durable receipt and zero CRM dispatch proven | Code delivered against offline fixtures; `src/marketing/` covers handoff state machine and certified intake seam; live intake gated on Marketing certification (ANALYSIS_AND_KICKOFF §4.3) | `src/marketing/`; `tests/handoff_state_machine.rs`, `tests/intake_concurrency.rs`, `tests/reconcile_flow.rs` |
 | A-03 Marketing ads | 2 | Thin draft/report integration and account-specific readiness | Marketing owner certifies each provider; agent cannot approve/spend | Not delivered (open gate) | — |
 | A-04 Content/import | 3 | Shadow import, amendment and version lineage skills | Pinned inventory parity and replayable imports | Code delivered | `src/content/`; `tests/content_flow.rs`, `tests/cli_content_release.rs` |
 | A-05 Release | 4 | Manifest/checks, PR/CI observation and reconciliation | Disposable deployment, stale authorization and rollback scenarios pass | Code delivered (fenced runs, observations, reconciliation) | `src/release/`; `tests/release_flow.rs` |
-| A-06 Locales/cutover | 5–6 | Translation policies, SEO artifacts, property onboarding, cutover runbook | Required locales, RTL and reverse-cutover accepted | Not delivered | — |
-| A-07 Performance/ops | 7 | Analytics/GEO, enhancement proposals, paused schedules and recovery sweeps | Provenance/freshness visible; no automatic content approval | Contract surface delivered (GEO observe, insight, enhancement authoring); scheduled skills and recovery sweeps not delivered | `src/performance/`; `tests/performance_flow.rs` |
+| A-06 Locales/cutover | 5–6 | Translation policies, SEO artifacts, property onboarding, cutover runbook | Required locales, RTL and reverse-cutover accepted | Policy operations, sitemap, hreflang, llms.txt and coverage checks exist. Presence alone does not prove translation approval, source freshness or cutover parity. | `src/locales/`; `tests/locales_flow.rs` |
+| A-07 Performance/ops | 7 | Analytics/GEO, enhancement proposals, paused schedules and recovery sweeps | Provenance/freshness visible; no automatic content approval | Schedule controls, observations and diagnostic sweeps exist. Verify deployed scheduling, provider ingestion and recovery separately. | `src/performance/`, `src/monitoring/`; `tests/performance_flow.rs`, `tests/monitoring_flow.rs` |
 | A-08 Social | 8 | Three adapters, approval preflight, fenced dispatch and receipt reconciliation | Destination-specific approval and ambiguous-write scenarios pass | Code-complete at the contract layer; live providers not exercised | `src/social/`; `tests/social_flow.rs` |
 
-Appended 2026-12-12. Exit evidence for the delivered packages is a full `cargo test` run from this directory (last full run: all 15 suites passed, 84 passed, 0 failed — largest suites: 14×2, 11, 9, 7, 6×2, 5, 3×3, 2, 1; two suites have 0 own tests, e.g. doc/lib targets). The remaining live gates (live Marketing intake certification, live social providers, workbench gateway session, A2A runtime, real model provider) stay stated and are enumerated in `docs/CLI_RUNBOOK.md` §8.
+Historical evidence: `cargo test` recorded 84 passing tests on December 12, 2026. Repeat the suite at the candidate revision. Report offline, gateway and provider results separately. Status as of December 24, 2026: the source footprint has grown — `src/cli.rs` is 3572 lines and `src/main.rs` is 27 lines — and A-00 through A-02 are exercised by the integration tests listed below.
+
+## 10.1 Evidence index
+
+Absolute paths to the Rust source and integration test files that exercise each work package. Paths are rooted at `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\`.
+
+| Package | Rust source | Integration tests |
+|---|---|---|
+| A-00 Contracts | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\gateway\mod.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\gateway\website_engine.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\gateway\marketing_engine.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\config.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\exit_codes.rs` | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\contract_fixtures.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\engine_schema_contract.rs` |
+| A-01 Assistant | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\mod.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\knowledge_answer.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\model.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\pin.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\session.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\lead_review.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\lead_submit.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\lead_reconcile.rs` | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\assistant_flow.rs` |
+| A-02 Local lead delivery | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\marketing\mod.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\marketing\handoff.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\marketing\intake.rs` | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\handoff_state_machine.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\intake_concurrency.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\reconcile_flow.rs` |
 
 ## 11. Testing, operations and completion criteria
 
