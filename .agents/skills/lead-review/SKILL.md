@@ -1,31 +1,28 @@
+---
+name: lead-review
+description: "Show a visitor the final contact fields and purpose, and get a confirmation code, using wms leads review."
+---
+
 # lead-review
 
-Execution skill of the Assistant orchestrator (plan §5, kickoff §4.2).
-Shows the final field revision and contact purpose, then binds
-confirmation to the exact field revision, purpose, consent policy,
-site, and session.
+Shows what will be sent and why, before anything is submitted. The code it returns is tied to these exact fields, the purpose, the consent policy, the site and the session.
 
-## Preconditions
-- Hash-verified policy resolves the permitted-lead-fields allowlist,
-  prohibited categories, contact purpose, and disclosure.
+## Command
 
-## Invocation
-```
+```sh
 wms leads review --site <site> --token <visitor-token> \
-  --consent-policy-version <v> [--field name=<value>]... [--json]
+  --consent-policy-version <version> --field name=<value> [--field ...]
 ```
 
-## Behavior
-- Field values are NEVER rendered, logged, or traced; output shows
-  field names plus purpose only (plan §4.3).
-- Fields outside the allowlist, or in a prohibited category
-  (`payment_card`, `government_identification`, `health_record`,
-  `biometric` in the shipped policy), are rejected (exit 1).
-- Prints a `confirmation_digest` bound to the exact revision; any field
-  change produces a different digest and requires another review.
-- CANCEL semantics: without an explicit `--apply --confirm <digest>`,
-  nothing is submitted.
+## Rules
 
-## Output
-`--json`: `fields` (names), `contactPurpose`, `consentPolicyVersion`,
-`confirmationDigest`, `confirmationRequired`. Exit 0.
+- **Never show, log or trace a field's value.** Show names and purpose only.
+- Fields that are not permitted, or in a prohibited category such as payment cards, government ID, health or biometric data, are refused with exit code 1.
+- Any change to a field needs a new review and a new code.
+- Nothing is submitted here. If the visitor cancels, stop.
+
+## Result
+
+`fields` (names only), `contactPurpose`, `consentPolicyVersion`, `confirmationDigest`, `confirmationRequired`. Exit code 0.
+
+Next: [lead-submit](../lead-submit/SKILL.md).

@@ -1,34 +1,64 @@
-# `wms` Operator Runbook — Rust CLI (phases 0–1 delivered surface)
+# `wms` command-line runbook
 
-**Status:** Operator runbook for the delivered `wms` binary. All examples below were executed offline against the in-process simulated engines on 2026-12-11; outputs are pasted from the runs. Live gates are stated in §8 and are **not** delivered.
-**Scope:** assistant, leads, content, release, performance, social. The plan's remaining group names (`connections`, `translations`, `checks`, `deploys`, `analytics`, `geo`, `enhancements`, `monitoring`, `schedules`) are not implemented; `wms --help` shows only the implemented groups.
+**Version:** 1.1 · **Updated:** 2026-12-25
 
-## 1. Building
+`wms` runs the Agent's workflows **offline, against simulated services**. Nothing here reaches a real visitor, Engine, Marketing service or provider. The example outputs were recorded on 2026-12-11.
 
-`cargo build` and `cargo test` work as-is from this directory. `.cargo/config.toml` pins the MSVC toolchain for this workstation (no system-wide Windows SDK): it puts the real `link.exe` first on `PATH`, stages `LIB` from the extracted SDK (`WinSdk/um/x64`, `WinSdk/ucrt/x64`) and binds `[target.x86_64-pc-windows-msvc] linker` explicitly. Do not delete the config block; a clean clone relies on it.
+| You want to… | Go to |
+|---|---|
+| Build it | [1. Build](#1-build) |
+| Learn how commands behave | [2. How commands work](#2-how-commands-work) |
+| Look up a command | [3. Commands](#3-commands) |
+| Simulate a failure | [4. Simulate failures](#4-simulate-failures) |
+| Understand an exit code | [6. Exit codes](#6-exit-codes) |
+| Know what live use needs | [8. What live use needs](#8-what-live-use-needs) |
 
-Verified: `cargo test` from the repo project directory exits 0 (full 15-suite run; output tail in §0 of the wave report). It builds the library, the `wms` binary, 12 integration-test binaries, and doc-tests.
+## 1. Build
 
-## 2. Command layout
+From this project's folder:
 
+```sh
+cargo build --locked
+cargo test --offline --locked
 ```
-wms [--transport offline|live] [--policy <PATH>] <group> <command> [args]
+
+Then run `cargo run -- <group> <command>`, or use the program at `target/debug/wms`. If the build cannot find the linker, see the note in [AGENTS.md](../AGENTS.md#set-up-and-test) about `.cargo/config.toml`.
+
+## 2. How commands work
+
+```text
+wms [--transport offline|live] [--policy PATH] <group> <command> [options]
 ```
 
-- `--transport offline` (default) runs against in-process simulated engines (`src/simulated.rs`); per-process state only, never networked.
-- `--transport live` refuses to start (§8).
-- `--policy` defaults to `bundled` (`config/policy_v1.json`, hash-verified at load; a mismatch is a hard stop, exit 1).
-- Every write command defaults to **preview**: it renders the exact requests it *would* make and validates input locally with no engine call and no persisted state. `--apply` executes.
-- `--json` is accepted everywhere. In the delivered binary the JSON payload is carried in the library `CommandResult.payload` (tests/workbench consume it); a command in `--json` mode prints nothing to stdout when its rendered lines are suppressed, and exits with the same exit code.
-- `--state-dir` overrides the fence-token state directory (§5).
+- **Offline is the default.** `--transport live` stops with exit code 1.
+- **Each run starts empty.** The simulated services live in memory, so records from one command are gone in the next. Workflows with several steps are tested through the library. Only fence tokens and schedule settings are saved to disk.
+- **Preview first.** A command that takes `--apply` only shows its request and checks the input until you add it.
+- **The policy is checked first.** `--policy` defaults to `bundled`, which is `config/policy_v1.json` built into the program. A hash mismatch stops everything with exit code 1.
+- **Mark files with `@`.** Options that take JSON or long text accept it directly or as `@file`. The exception is `content import --documents`, which takes a plain path.
+- **`--json` prints nothing.** It passes data to programs that use the library. From a terminal, only the exit code remains.
 
-## 3. Command groups with worked examples
+Run `wms <group> <command> --help` for every option.
+
+## 3. Commands
+
+| Group | Commands | Purpose |
+|---|---|---|
+| `assistant` | `answer`, `config` | Answer a visitor; show the policy in use |
+| `leads` | `review`, `submit`, `reconcile`, `get` | Hand over a confirmed lead |
+| `content` | `import`, `propose`, `version`, `request-review`, `amend` | Draft content and ask for review |
+| `release` | `build-preflight`, `freeze`, `begin`, `renew`, `complete`, `observe`, `reconcile` | Coordinate a deployment |
+| `performance` | `observe`, `insight`, `propose` | Record evidence and suggest improvements |
+| `social` | `draft`, `freeze`, `begin`, `observe`, `reconcile` | Prepare and track posts |
+| `locales` | `policy get`, `policy put`, `artifact generate`, `artifact list`, `preflight` | Manage languages and generated files |
+| `monitoring` | `schedules`, `enable`, `disable`, `run` | Check freshness and unfinished work |
+
+The plan also proposes groups named `connections`, `checks`, `analytics` and others. They do not exist.
 
 ### 3.1 `assistant`
 
-`wms assistant config` prints the pinned policy identity. `wms assistant answer` opens a config-pinned, protect-gated session and answers from the knowledge snapshot; unsupported questions get the honest fallback, not invented facts. Worked example (real output):
+`answer` replies from approved site knowledge. If the knowledge has no answer, it says so and offers to collect contact details. It does not make up facts.
 
-```
+```text
 $ wms assistant answer --site site-offline-0001 --question "what is this site?"
 disclosure: Answers are generated by an AI assistant using approved site knowledge.
 answer (unsupported): I could not find an answer to that in this site's approved knowledge. You can share your contact information here and the site team can follow up.
@@ -36,13 +66,16 @@ lead collection is available; run `wms leads review` to collect contact informat
 session=sess-0000000000000001 config=config-version-offline-1 disclosure=disclosure:en:fallback
 ```
 
-The offline twin serves one tenant partition (`part-offline-1`); an unknown site fails closed (`TENANT_SCOPE_INVALID`, exit 1).
+An unknown site fails with `TENANT_SCOPE_INVALID` and exit code 1.
 
 ### 3.2 `leads`
 
-Sanitized by default: field names only, values never rendered. `review` prints the confirmation digest a submit must carry; `submit` (preview by default) hands the lead off; `reconcile` resolves a pending outcome against the original key; `get` prints the non-PII handoff record. Worked example (real output):
+1. **`review`** shows the field names, the contact purpose and a confirmation code. It never shows the values.
+2. **`submit`** needs the same fields and that code. Any change to a field needs a new review.
+3. **`reconcile`** settles an unclear result by the original key.
+4. **`get`** shows the handoff record without contact details.
 
-```
+```text
 $ wms leads review --site site-offline-0001 --token tok-demo \
     --consent-policy-version consent-policy-v1 --field "name=n" --field "email=e"
 contact_purpose: So the site team can send you a follow-up about your question.
@@ -52,30 +85,48 @@ disclosure_version: disclosure:en
 explicit confirmation required; submit with --apply --confirm 478649da067f5e48e721d8ab87fa2c39f8ab43d74601fc4a0c530debc0dd4cd2
 ```
 
-`submit` then takes the same `--field name=value` pairs plus `--apply --confirm <digest>` and an explicit `--submission-key` (stable across retries and reconciliation; a changed payload under the same key is a conflict). A pending outcome is never a success and never a new key; run `wms leads reconcile --handoff-uuid <uuid>` with the same key.
+Submit with `--apply --confirm <code> --submission-key <key>`. Keep the key for every retry. Different data under the same key is a conflict.
+
+**On exit code 4, reconcile; do not submit again.** `reconcile` and `get` have no preview.
 
 ### 3.3 `content`
 
-`import`, `propose`, `version`, `request-review`, `amend`. All preview by default; `--apply` executes. The human review decision is made in the workbench and is not on this surface. Worked example (real output, preview):
+| Command | What it does |
+|---|---|
+| `import` | Records a batch of source content from one Git commit. Repeating it returns the same batch. |
+| `propose` | Creates or revises a draft. An outdated `--expected-revision` returns `STALE_SUBJECT`. |
+| `version` | Freezes the draft. Unchanged content returns the existing version. |
+| `request-review` | Asks a person to review one exact version |
+| `amend` | Does `propose`, `version` and `request-review` in one step |
 
-```
+The review decision is made in the Workbench, not here.
+
+```text
 $ wms content import --site site-offline-0001 \
     --pinned-commit 0123456789abcdef0123456789abcdef01234567 \
     --source-hash 2cf24db85fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824 \
-    --documents C:\Users\bibo7\AppData\Local\Temp\wms_docs.json
+    --documents wms_docs.json
 preview (no writes performed): pass --apply to run
 operation: importShadowContent site=site-offline-0001 pinned_commit=0123456789abcdef0123456789abcdef01234567
 source: type=git ref="-" hash=2cf24db85fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
-documents: 1 entries from "C:\\Users\\bibo7\\AppData\\Local\\Temp\\wms_docs.json"
+documents: 1 entries from "wms_docs.json"
 ```
-
-Repeatable `import` with the same `--pinned-commit --source-hash` replays the stored batch. `propose`/`amend` carry draft content as inline JSON or `@file.json`; a stale `--expected-revision` is `STALE_SUBJECT`. `version` snapshots an immutable, hash-keyed version (a retry replays instead of duplicating). `request-review` asks a human to review one content version; any principal may request, only a person may decide.
 
 ### 3.4 `release`
 
-`build-preflight`, `freeze`, `begin`, `renew`, `complete`, `observe`, `reconcile`. `build-preflight` validates release item bindings locally and shows the manifest hash an identical freeze would produce, with no engine call. Worked example (real output):
+| Command | What it does |
+|---|---|
+| `build-preflight` | Checks the items and shows the manifest hash. Sends nothing. |
+| `freeze` | Records the manifest as a proposal for a person to approve |
+| `begin` | Claims an approved deployment and saves its fence token |
+| `renew` | Extends the lease. An expired lease leaves the run waiting for reconciliation. |
+| `complete` | Records `completed`, `failed` or `unknown` |
+| `observe` | Adds signed evidence from the provider |
+| `reconcile` | Shows the state of a manifest's runs. It changes nothing. |
 
-```
+Write each item as `<version-uuid>:<64-character-hash>:<version-number>`.
+
+```text
 $ wms release build-preflight --site demo --target staging --title "Demo release" \
     --item 11111111-1111-1111-1111-111111111111:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824:1
 preflight (local validation only; no engine call)
@@ -84,13 +135,17 @@ manifest_hash=f5583ed184f10c5cbf526fdb06c04e6efcba34f8cb90b5c1f33e90f921459323
 an identical freeze produces this exact hash, approved by a person on the decision surface
 ```
 
-Item format: `<version-uuid>:<64-hex-content-hash>:<version-number>`. The human approve decision stays on the decision surface; the CLI freezes, claims fenced leases, observes protected deployments and reconciles runtime identity. A deploy run that parks (expired lease, lost observation) converges on pending reconciliation (exit 4), never silently success.
+`wms` never deploys anything. Protected CI does, after a person approves.
 
 ### 3.5 `performance`
 
-`observe`, `insight`, `propose`. GEO observations persist the status exactly (`cited | not-observed | unavailable | not-checked`; unavailability is never converted to a score). Authoring only: acceptance is human-only and provisioning is never on this surface. Worked example (real output, preview):
+| Command | What it does |
+|---|---|
+| `observe` | Records whether an AI search surface cited the site: `cited`, `not-observed`, `unavailable` or `not-checked` |
+| `insight` | Records a hypothesis with its evidence, time windows and known confounders |
+| `propose` | Drafts an improvement tied to an insight and a content version. Only a person can accept it. |
 
-```
+```text
 $ wms performance observe --site demo --query-cohort "best running shoes" --status not-checked
 preview (no writes performed): pass --apply to run
 operation: recordGeoObservation (status is persisted exactly)
@@ -98,13 +153,19 @@ observation: site=demo cohort="best running shoes" status="not-checked"
 citations: [] notes: false
 ```
 
-`insight` authors a content insight over recorded observation/metrics-snapshot uuids; windows and confounder notes are stored verbatim, never rewritten into a causal claim. `propose` drafts an enhancement bound to source version evidence.
+"Unavailable" and "not checked" never become a score or a zero.
 
 ### 3.6 `social`
 
-`draft`, `freeze`, `begin`, `observe`, `reconcile` (contract v0.7, engine package E-09). Account linking is person-only and never on this surface; `begin` requires the engine-recorded human decision hash and destination. Worked example (real output, preview):
+| Command | What it does |
+|---|---|
+| `draft` | Writes a draft for `linkedin`, `x` or `bluesky` |
+| `freeze` | Freezes the draft as a version with its own hash |
+| `begin` | Claims one destination. Needs a recorded human decision for that exact version and destination. |
+| `observe` | Records `posted`, `failed` or `unknown`. `posted` needs the provider's reference. |
+| `reconcile` | Records what was found later. Only `posted` settles it; the other findings leave it pending with exit code 4. |
 
-```
+```text
 $ wms social draft --site demo --platform linkedin --body "Hello"
 preview (no writes performed): pass --apply to run
 operation: createSocialPostDraft (authoring needs no human decision)
@@ -112,56 +173,124 @@ draft: site=demo platform=linkedin mediaRefs=[]
 body: 5 chars; link metadata: false
 ```
 
-`begin` claims per-destination fenced leases; one successful post never conceals another destination's failure (per-destination status until reconciled). Unknown outcomes are reconciled or parked at exit 4, never retried merely because a lease expired.
+Each destination has its own status, so one success never hides another's failure. No command contacts a social network.
 
-## 4. Offline fault switches
+### 3.7 `locales`
 
-Offline transport only; the live path never reads these.
+| Command | What it does |
+|---|---|
+| `policy get` | Shows the site's required and optional languages |
+| `policy put` | Replaces the policy. Pass `--expected-revision` when one already exists. |
+| `artifact generate` | Builds the sitemaps, `llms.txt` and language map from recorded content. Repeating it creates no duplicates. |
+| `artifact list` | Lists the generated files |
+| `preflight` | Reports required languages with no content. Exit code 1 means that something is missing. |
 
-- `WMS_OFFLINE_FAULTS` — comma-separated list from `SimFaults`:
-  - `drop_intake_response` — Marketing intake commits but the response is dropped (lost receipt)
-  - `drop_receipt_lookup` — receipt lookup response dropped
-  - `reject_intake` — intake returns a definite rejection
-  - `expire_sessions` — assistant sessions expire
-  - `expire_leases` — release/social fenced leases expire (claimed runs park; `reconcile` converges to pending, not success)
-- `WMS_OFFLINE_SCENARIO=reconcile-after-lost-response` — with `drop_intake_response`, `leads submit` additionally runs the same-key auto-reconcile in-process so a lost response resolves to a committed receipt (exit 0 after reconciliation) instead of staying pending.
-
-Worked reconciliation example (verified by `tests/assistant_flow.rs::cli_demo_transcript_exit_codes`):
-
+```sh
+wms locales policy put --site <site> --required en,fr --optional de
+wms locales artifact generate --site <site> --origin https://www.example.com
+wms locales preflight --site <site>
 ```
+
+`preflight` checks that content exists. It does not prove that a translation is approved or up to date.
+
+### 3.8 `monitoring`
+
+There are three schedules, **all paused**. `enable` permits a run; it does not start a timer.
+
+| Schedule | Short name | Reports |
+|---|---|---|
+| `freshness-check` | `freshness` | The age of recorded metrics and observations |
+| `stale-source-check` | `stale` | Incomplete sources, and old ones if you set `--stale-after-hours` |
+| `recovery-sweep` | `sweep` | Deployments, posts and handoffs waiting for reconciliation |
+
+```sh
+wms monitoring enable --schedule freshness
+wms monitoring run --schedule freshness --site <site>
+wms monitoring disable --schedule freshness
+```
+
+Running a paused schedule stops with exit code 1. Settings are saved in `monitoring-schedules.json` in the state folder. Runs only report: they never publish, retry or reconcile anything.
+
+## 4. Simulate failures
+
+Set `WMS_OFFLINE_FAULTS` to one or more of these, separated by commas:
+
+| Value | Simulates |
+|---|---|
+| `drop_intake_response` | Marketing saves the lead, but the reply is lost |
+| `drop_receipt_lookup` | The receipt lookup gets no reply |
+| `reject_intake` | Marketing refuses the lead |
+| `expire_sessions` | Visitor sessions expire |
+| `expire_leases` | Deployment and social leases expire |
+
+Because each run starts empty, a lost reply cannot be reconciled by a second command. Set `WMS_OFFLINE_SCENARIO=reconcile-after-lost-response` to reconcile in the same run:
+
+```sh
 WMS_OFFLINE_FAULTS=drop_intake_response \
 WMS_OFFLINE_SCENARIO=reconcile-after-lost-response \
 wms leads submit --site site-offline-0001 --token tok-cli-lost \
   --consent-policy-version consent-policy-v1 \
   --field "name=n" --field "email=e" \
-  --apply --confirm <digest> --submission-key key-cli-lost --json
-# exit 0 or 4; either way the outcome is keyed to the ORIGINAL submission key
+  --apply --confirm <code> --submission-key key-cli-lost
 ```
 
-## 5. Fence tokens and the state file
+Exit code 0 means that the original key was found. Exit code 4 means that the result is still unclear. The test `cli_demo_transcript_exit_codes` in [assistant_flow.rs](../tests/assistant_flow.rs) covers this.
 
-`release begin` persists the plaintext fence token to `<state-dir>/fence-tokens.json` (default state dir `.wms-state` under the working directory; `--state-dir` to override; mode 0600 on unix). `renew`, `complete` and `observe` read the token back; it can also be passed explicitly via `--fence-token`. The token is never rendered in output, payloads or logs. A fenced write with the wrong or expired token is rejected before any write (`typed_renew_with_wrong_fenced_token_is_forbidden`, `wrong_fence_token_is_rejected_before_any_write` in `tests/release_flow.rs`).
+## 5. Fence tokens and the state folder
 
-## 6. Exit codes (frozen contract)
+`release begin` and `social begin` save a fence token in `fence-tokens.json`, in `.wms-state` under the current folder. Use `--state-dir` to choose another place. Later commands read it from there, or you can pass `--fence-token`.
 
-| Code | Meaning | Fires when | Reconciling case |
-|---|---|---|---|
-| 0 | Success | Confirmed outcome, including a reconciled receipt | `leads submit` with durable receipt; `reconcile` resolving `received` |
-| 1 | Failure (contract/policy) | Unverified policy, gateway transport failure, bad input, any contract error except pending reconciliation (`FORBIDDEN`, `STALE_SUBJECT`, `CONFLICT`, `REVISION_CONFLICT`, `INVALID_TRANSITION`, `TENANT_SCOPE_INVALID`, `TENANT_SECRET_REQUIRED`), live Marketing intake without certification | Same-key submit with a changed payload is `CONFLICT`; stale `--expected-revision` is `STALE_SUBJECT` |
-| 2 | Blocked on review | Human review decision blocks the operation | Reserved human-review surface; phase 0–1 command paths cannot produce it naturally (session-budget exhaustion exercises the reserved surface in tests) |
-| 3 | Pending approval | Work waiting on a recorded approval | Reserved; phase 0–1 command paths cannot produce it |
-| 4 | Pending reconciliation | Outcome-unknown write awaiting reconciliation against the same key (`PENDING_RECONCILIATION`) or a parked run | `leads reconcile` / `release|social reconcile` converge to 0 or stay 4 pending review; **never resubmit on 4** |
+> **Treat the state folder as secret.** The tokens are stored in plain text, and Git does not ignore the folder. File permissions are restricted on Linux and macOS only.
 
-Deliberate divergence from the reference `sra` mapping (4 = data error there): consumers must not re-key. Code 4 consumer acceptance by the workbench is a stated open gate (kickoff §9).
+A wrong token is refused before anything is written. If you lose a token, do not guess or claim again: the Engine does not return it twice.
 
-## 7. Redaction invariants
+## 6. Exit codes
 
-Contact values are never rendered by any `leads` command. No lead payload, contact field, or transcript enters task traces, CLI output, or website audit. `tracing` defaults to `wms=warn` with an env filter overridable via `RUST_LOG`.
+| Code | Meaning | What to do |
+|---|---|---|
+| 0 | Done, or the preview is valid | Continue |
+| 1 | Failed: bad input, bad policy, refused, conflict or connection problem | Read the error and fix the cause |
+| 2 | Waiting for human review | Reserved; no command returns it yet |
+| 3 | Waiting for approval | Reserved; no command returns it yet |
+| 4 | **Result unknown** | Reconcile with the original key. Never submit again. |
 
-## 8. Live gates — what is NOT delivered and what owners must supply
+Common errors behind code 1:
 
-1. **Live transport refuses as delivered.** `--transport live` fails at startup: `marketing local-only intake is not certified for live use` (exit 1). Opening it requires the Marketing owner evidence below.
-2. **Real-engine roundtrip (no simulated twin).** `tests/real_engine_roundtrip.rs` is skipped unless `WMS_ENGINE_URL` is set to the engine test-harness endpoint (e.g. `http://127.0.0.1:5599/graphql`). The harness injects the gateway principal via `X-Test-Principal` JSON (`user_id`, `endpoint_id`, `part_id`, `roles` — the exact context keys `utils/actors.py` reads). The engine owner must supply the running harness command and endpoint URL for this test to run.
-3. **Live Marketing local-only intake.** Requires kickoff §4.3 items 1–6 as dated evidence: a dedicated local-only intake operation, replay exclusion proven (E-LEAD-02), a unique tenant-scoped idempotency key with a database constraint, authorized receipt lookup without CRM side effects, retention/inbox/redaction, and restore reconciliation. Until then `leads submit` runs fixtures/offline only.
-4. **Live social providers.** The social layer is code-complete at the contract layer (fenced claims, per-destination status, reconciliation against the engine twin). No live LinkedIn/X/Bluesky adapter has been exercised; provider credentials and a proven capability check per platform are provider owners' deliverables.
-5. **Real model provider.** The assistant runs on the offline simulated model surface; no live provider, model, or terms version is wired.
+| Error | Meaning |
+|---|---|
+| `CONFLICT` | The key is already used with different data |
+| `STALE_SUBJECT`, `REVISION_CONFLICT` | The record changed; read it again |
+| `FORBIDDEN` | Not allowed, or the approval is missing |
+| `INVALID_TRANSITION` | The record is in the wrong state for this step |
+| `TENANT_SCOPE_INVALID` | The site or tenant is wrong |
+| `TENANT_SECRET_REQUIRED` | The tenant's signing secret is not set up |
+
+Codes 2 and 3 are exercised only in tests. The Workbench must accept code 4 before it relies on it.
+
+## 7. Contact details and logs
+
+`leads` commands show field names, never values. Contact details must not reach task records, logs or the Engine.
+
+Logging shows warnings only. Set `RUST_LOG` to see more, for example `RUST_LOG=wms=debug`.
+
+## 8. What live use needs
+
+Live transport is refused until each owner supplies evidence:
+
+| Missing | Who provides it | Evidence |
+|---|---|---|
+| Local-only lead intake | Marketing's owner | The six items in [section 4.3 of the kickoff](ANALYSIS_AND_KICKOFF.md) and a passing [certification](../../website_management_engine/docs/MARKETING_CERTIFICATION.md) |
+| Reliable outcome recording | This project | Engine write errors handled in `lead_submit.rs`, with a test |
+| A real model | The model's owner | Approved provider, privacy terms and budget |
+| Social providers | Each account's owner | Credentials and a tested adapter for each platform |
+
+### Test against a real Engine
+
+[real_engine_roundtrip.rs](../tests/real_engine_roundtrip.rs) can test the typed client against an Engine test server. Use a disposable database, because it writes records.
+
+| Variable | Value |
+|---|---|
+| `WMS_ENGINE_URL` | The test server's GraphQL address, such as `http://127.0.0.1:5599/graphql` |
+| `WMS_TEST_HMAC_KEY` | The same test signing key that the server uses |
+
+The test sends its identity in the `X-Test-Principal` header, which only the Engine's test server accepts. **Without `WMS_ENGINE_URL` the test passes without checking anything,** so do not count it as evidence.

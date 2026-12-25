@@ -1,10 +1,8 @@
-# Website Management Agent System — Analysis and Kickoff (Phases 0–1)
+# Agent: analysis and kickoff, phases 0 and 1
 
-**Status:** Analysis artifact for planning-only input; decomposes A-00, A-01, A-02 into implementable slices.
-**Source plan:** `docs/DEVELOPMENT_PLAN.md` (v1.0, 2026-12-10) in this project.
-**Scope of this kickoff:** Phases 0–1 only. Packages A-03 through A-08 are out of scope here (reasons in §2).
+> **Dated record, December 10, 2026.** This analysis planned packages A-00 to A-02, before any code existed. It was written for a Python project; the project became a Rust one the same day, so ignore its Python file names and test commands. Packages A-04 to A-08 have since been built offline. For current facts, read the [development plan](DEVELOPMENT_PLAN.md) and [CLI runbook](CLI_RUNBOOK.md).
 
-> **Runtime revision (December 10, 2026):** the agent system is now a Rust cargo project (`wms` CLI). The slices, gates, exit-code analysis and verification intent below remain in force; every Python-specific detail (src-package layout, pytest harness, fixture format, module names) is superseded by `DEVELOPMENT_PLAN.md` v1.1 §1/§3 and is reinterpreted as its Rust equivalent.
+**In short:** the analysis set out a lead handoff that survives lost replies, showed that Marketing's existing intake could forward leads to a CRM, and listed what Marketing must certify first. **Section 4.3 is still the list of evidence needed, and that gate is still open.**
 
 ## 1. Evidence basis
 
@@ -12,9 +10,9 @@ Everything below was read this session, read-only.
 
 - `website_management_agent_system/docs/DEVELOPMENT_PLAN.md` (assigned plan, in full)
 - `website_management_engine/docs/DEVELOPMENT_PLAN.md` (lead contract, state machine, E-LEAD scenarios)
-- `C:/Users/bibo7/gitrepo/project_drafts/multi_tenant_website_management/multi-tenant-website-management-architecture.md` (v5; §6 phases, §18 acceptance, §21 lead-first assistant, §21.4 ER model, §21.5 first-release additions)
-- Reference implementation `C:/Users/bibo7/gitrepo/abacusipllc/supplier_rating_agent_system`: `AGENTS.md`, `docs/SYSTEM_DEVELOPMENT_PLAN.md`, `src/supplier_rating_agent_system/cli.py`, `src/supplier_rating_agent_system/config.py`, `src/supplier_rating_agent_system/data/rating_engine.py`, `src/supplier_rating_agent_system/tests/conftest.py`, `.agents/skills/rating-orchestrator/SKILL.md`, `.agents/skills/request-handoff/SKILL.md`
-- Legacy Marketing Engine gates verified in `C:/Users/bibo7/gitrepo/silvaengine/marketing_engine`: `marketing_engine/handlers/lead_gateway/intake.py`, `marketing_engine/scheduler.py`, `marketing_engine/migrations/alembic/versions/0002_create_lead_intakes.py`, `marketing_engine/integrations/ad/registry.py`, `marketing_engine/mutations/operations.py`, and its `docs/DEVELOPMENT_PLAN.md`
+- `project_drafts/multi_tenant_website_management/multi-tenant-website-management-architecture.md` (v5; §6 phases, §18 acceptance, §21 lead-first assistant, §21.4 ER model, §21.5 first-release additions)
+- Reference implementation `abacusipllc/supplier_rating_agent_system`: `AGENTS.md`, `docs/SYSTEM_DEVELOPMENT_PLAN.md`, `src/supplier_rating_agent_system/cli.py`, `src/supplier_rating_agent_system/config.py`, `src/supplier_rating_agent_system/data/rating_engine.py`, `src/supplier_rating_agent_system/tests/conftest.py`, `.agents/skills/rating-orchestrator/SKILL.md`, `.agents/skills/request-handoff/SKILL.md`
+- Legacy Marketing Engine gates verified in `silvaengine/marketing_engine`: `marketing_engine/handlers/lead_gateway/intake.py`, `marketing_engine/scheduler.py`, `marketing_engine/migrations/alembic/versions/0002_create_lead_intakes.py`, `marketing_engine/integrations/ad/registry.py`, `marketing_engine/mutations/operations.py`, and its `docs/DEVELOPMENT_PLAN.md`
 
 Repos inspected are git repositories; their current HEADs are the pinning targets A-00 should record.
 
@@ -26,7 +24,7 @@ Repos inspected are git repositories; their current HEADs are the pinning target
 | `abacusipllc/supplier_rating_workbench` | `e64593c54b2832dd68346b7b6bcdbe084a126517` |
 | `abacusipllc/ideabosque.ai_website` | `af53d27eeb3bcedb9863650d471f5c1f6d4d186d` |
 
-`continuumint` itself is not a git repository; this project's deliverables in phase 0–1 are Python source, fixtures, and skills under this folder, per the plan's proposed layout in §3.
+At the time, `continuumint` was not a git repository; this project's deliverables in phase 0–1 are Python source, fixtures, and skills under this folder, per the plan's proposed layout in §3.
 
 ## 2. Phase 0–1 target and what is out of scope
 

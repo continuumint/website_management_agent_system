@@ -1,31 +1,28 @@
+---
+name: cutover-preflight
+description: "Report which required languages have no content before a site cutover, using wms locales preflight. Read-only."
+---
+
 # cutover-preflight
 
-Read-only execution skill of the Agent orchestrator (contract v0.5,
-A-06). Reports, as data, where a required locale has no current
-content version, so the cutover decision stays with the human
-release surface.
+Lists the required languages that still lack content. It changes nothing. The cutover decision belongs to a person.
 
-## Preconditions
-- A translation policy pointer exists (its required locales are the
-  checklist).
-- The content runtime's recorded versions are the only coverage
-  input; nothing is inferred from drafts or unreviewed state.
+## Before you start
 
-## Invocation
-```
-wms locales preflight --site <site> [--json]
+The site has a translation policy. Its required languages are the checklist.
+
+## Command
+
+```sh
+wms locales preflight --site <site>
 ```
 
-## Behavior
-- Coverage is per document per required locale. A required locale no
-  document covers at all reports one site-wide gap
-  (`documentUuid: "*"`), not one per document.
-- Gaps are data only: the report NEVER publishes, promotes, freezes
-  a manifest, or starts a deploy. Cutover is a human-reviewed
-  release decision and there is no auto-publish path here.
-- Exit 0 when every required locale is covered; exit 1 when gaps
-  exist (the gaps are carried in `--json` as data).
+## Rules
 
-## Output
-`--json`: `policyUuid`, `requiredLocales`, `coveredDocuments`,
-`gaps[]` (documentUuid, slug, locale, reason), `ready`.
+- Coverage is checked for each document in each required language. If no document has a language, it is reported once for the whole site, with `documentUuid: "*"`.
+- Only recorded versions count. Drafts do not.
+- **Full coverage does not mean ready to launch.** This does not check whether a translation is approved, current or displayed correctly.
+
+## Result
+
+`policyUuid`, `requiredLocales`, `coveredDocuments`, `gaps`, `ready`. Exit code 0 when everything is covered, 1 when something is missing.

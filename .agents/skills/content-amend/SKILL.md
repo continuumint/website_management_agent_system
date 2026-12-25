@@ -1,39 +1,32 @@
+---
+name: content-amend
+description: "Draft or revise a content document, freeze the version and ask a person to review it, using wms content amend."
+---
+
 # content-amend
 
-Execution skill of the Assistant orchestrator (contract v0.3, E-05,
-A-04). Amends a content document: propose the draft
-(`putContentDraft`), snapshot the immutable version
-(`createContentVersion`), then request human review of that exact
-version hash (`requestContentReview`).
+Does three things in order: saves the draft, freezes it as a version that cannot change, and asks a person to review that exact version.
 
-## Preconditions
-- Hash-verified business policy resolves the contracted operations.
-- Agents are allowed to propose drafts; recording the review decision
-  is NOT on this skill or any agent surface. A person decides in the
-  workbench. The engine rejects agent principals with `FORBIDDEN`,
-  and its `approved_by` argument exists only as a rejection trap for
-  forged callers.
+**You never record the review decision.** A person does that in the Workbench, and the Engine refuses agents.
 
-## Invocation
-```
+## Command
+
+```sh
 wms content amend --site <site> --collection <collection-uuid> \
-  --slug <slug> --title <title> --locale <locale> \
-  [--document-uuid <uuid> --expected-revision <n>] --content <file.json> [--json]
+  --slug <slug> --title <title> [--locale <locale>] \
+  [--document-uuid <uuid> --expected-revision <n>] \
+  --content @content.json [--apply]
 ```
 
-## Behavior
-- Creating a draft requires `siteUuid`, `collectionUuid`, `slug` and
-  `title`; an existing slug in the same collection is
-  `TENANT_SCOPE_INVALID` unless `documentUuid` is passed.
-- Revising an existing draft is revision-checked (`expectedRevision`
-  over the document revision); a stale value is `STALE_SUBJECT`.
-- The version snapshot is keyed by content hash: a retried amend with
-  unchanged content replays (`replayed = true`) instead of duplicating
-  a version; changed content becomes a new immutable version (`versionNo +1`).
-- The review request pins the version's content hash; a still-pending
-  request over the same subject replays instead of duplicating.
+Without `--apply`, this is a preview. `--content` takes JSON text or `@file.json`.
 
-## Output
-`--json`: `documentUuid`, `revision`, `versionUuid`, `contentHash`,
-`versionNo`, `versionReplayed`, `requestUuid`, `status`, `requestReplayed`.
-Exit 0. The decision itself arrives later, from the workbench.
+## Rules
+
+- **New document:** leave out `--document-uuid`. If the slug is already used in the collection, the result is `TENANT_SCOPE_INVALID`.
+- **Existing document:** pass `--document-uuid` and the revision you read. `STALE_SUBJECT` means that someone changed it; read it again.
+- Unchanged content returns the existing version. Changed content creates a new one.
+- Repeating the command returns the open review request, not a second one.
+
+## Result
+
+`documentUuid`, `revision`, `versionUuid`, `contentHash`, `versionNo`, `versionReplayed`, `requestUuid`, `status`, `requestReplayed`. Exit code 0.

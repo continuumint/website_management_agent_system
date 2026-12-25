@@ -1,27 +1,35 @@
-# Website Management Agent System — Development Plan
+# Agent development plan
 
-**Status:** The Rust `wms` CLI runs offline workflows. `src/cli.rs` rejects `--transport live` before dispatch. The HTTP client library and the Workbench's authenticated session do not establish a live agent. See the [delivery plan](../../DEVELOPMENT_PLAN.md) and [CLI runbook](CLI_RUNBOOK.md).
+**Status:** offline workflows are built and tested; live use is refused · **Version:** 1.3 · **Updated:** 2026-12-25
 
-**Version:** 1.2 · **Date:** December 23, 2026
+This plan defines what the Agent may do, how it handles uncertain results and what each package still has to prove. For platform status and shared terms, see the [delivery plan](../../website_management_platform/docs/DEVELOPMENT_PLAN.md). For commands, see the [CLI runbook](CLI_RUNBOOK.md).
 
-**Project:** `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system`
+| You want to… | Go to |
+|---|---|
+| Know what the Agent may do | [2. Responsibilities and rules](#2-responsibilities-and-rules) |
+| Follow a visitor's lead | [4. Lead-first assistant](#4-lead-first-assistant) |
+| See which skills exist | [5. Clients, skills and commands](#5-clients-skills-and-commands) |
+| Check what is delivered | [10. Delivery backlog](#10-delivery-backlog) |
+| Find the test for a package | [10.1 Evidence index](#101-evidence-index) |
 
-## 1. Purpose and references
+### Next for the pilot
 
-Build the bounded work layer for the website platform: visitor assistance and confirmed lead collection first, then Marketing Engine ad integration, governed content, publishing coordination, analytics/GEO analysis, content enhancements and approved social distribution.
+1. Handle Engine write errors in `lead_submit.rs`. Today the Agent can report "received" although the Engine never stored the receipt.
+2. Make one read through the gateway with a real session, in an approved test environment.
+3. Connect the visitor relay and an approved model, using made-up data.
+4. Enable submission only after Marketing is certified. Prove that a timeout leads to a lookup by the original key.
 
-Read alongside the [architecture plan v5](C:/Users/bibo7/gitrepo/project_drafts/multi_tenant_website_management/multi-tenant-website-management-architecture.md),
-[Engine plan](../../website_management_engine/docs/DEVELOPMENT_PLAN.md) and
-[Workbench plan](../../website_management_workbench/docs/DEVELOPMENT_PLAN.md).
-The project destination is `continuumint`, overriding the architecture document's older location.
+## 1. Purpose
 
-Adapt the CLI structure, gateway clients, execution skills and orchestrator pattern from the
-[Supplier Rating Agent System development plan](C:/Users/bibo7/gitrepo/abacusipllc/supplier_rating_agent_system/docs/DEVELOPMENT_PLAN.md).
-Use its [system development plan](C:/Users/bibo7/gitrepo/abacusipllc/supplier_rating_agent_system/docs/SYSTEM_DEVELOPMENT_PLAN.md) for cross-component identity and review boundaries. Supplier scoring and business rules do not transfer to website management.
+The Agent is the platform's bounded work layer. Visitor answers and confirmed leads come first. Content, release coordination, performance analysis and social posts build on that. Advertising goes through Marketing.
 
-Implement this project in **Rust** (ed 2024 stable toolchain, `cargo`): one `wms` CLI binary plus library modules per domain, replacing the reference's Python src-package. The reference informs structure, contracts, fixtures and review boundaries; its Python idioms, dependencies and test harness do not transfer. Proposed dependency families, pinned at implementation time: `tokio` (async orchestration), `reqwest` (gateway HTTP/JSON), `serde`/`serde_json` (typed payloads and fixtures), `clap` (CLI), `hmac`/`sha2` (confirmed-payload fingerprints), `thiserror` (typed error taxonomy feeding the exit codes), `tracing` (redacted, structured logs).
+It is written in **Rust** as one program, `wms`, plus a library with a module for each area.
 
-## 2. Responsibility and execution rules
+[Architecture v5](../../../project_drafts/multi_tenant_website_management/multi-tenant-website-management-architecture.md), kept outside this repository, sets the system scope. The command structure and skill pattern follow the Supplier Rating Agent System, another outside project. Its scoring rules and Python code were not reused.
+
+Related plans: [Engine](../../website_management_engine/docs/DEVELOPMENT_PLAN.md) and [Workbench](../../website_management_workbench/docs/DEVELOPMENT_PLAN.md).
+
+## 2. Responsibilities and rules
 
 | This project owns | Authoritative owner elsewhere |
 |---|---|
@@ -32,11 +40,21 @@ Implement this project in **Rust** (ed 2024 stable toolchain, `cargo`): one `wms
 | Approved social formatting, preflight, dispatch and reconciliation | Engine: destination/version decisions and fenced intents |
 | Typed gateway integration to Marketing Engine | Marketing Engine: lead PII, inbox, all ads, spend and provider credentials |
 
-Agents never approve human decisions, access platform databases directly, deploy production with a local CLI, use visitor consent as an ad/social approval, or silently cross tenant boundaries. Business policy is versioned and hash-verified at runtime. Missing or invalid policy blocks work.
+The Agent never:
+
+- approves anything on a person's behalf
+- opens a platform database
+- deploys to production from the command line
+- treats a visitor's consent as approval for ads or social posts
+- crosses tenant boundaries
+
+Business policy has a version and a hash. If either is missing or wrong, all work stops.
 
 ## 3. Runtime architecture
 
-One runtime may execute multiple orchestrator skills; a skill name does not imply a separate autonomous process. Keep public visitor work and authenticated operator A2A tasks in separate authorization domains.
+One program runs every skill; a skill is not a separate process. Visitor work and signed-in operator tasks must have separate permissions.
+
+The diagram shows the target system. The relays, the A2A runtime and every live provider connection are not delivered.
 
 ```mermaid
 flowchart TB
@@ -59,36 +77,7 @@ flowchart TB
 
 Provider access requires an approved tenant/account binding and secret reference. Cache clients and tokens by tenant, endpoint, account and credential generation as applicable; never by provider alone.
 
-Planned package layout:
-
-```text
-website_management_agent_system/
-  docs/DEVELOPMENT_PLAN.md
-  docs/ANALYSIS_AND_KICKOFF.md
-  Cargo.toml              # single crate; Cargo.lock committed
-  src/
-    main.rs               # wms binary entry: clap parse -> orchestrator dispatch
-    config.rs             # versioned, hash-verified business policy; invalid policy blocks work
-    exit_codes.rs         # 0 success, 1 failure, 2 blocked-review, 3 pending-approval, 4 pending-reconciliation
-    gateway/
-      website_engine.rs   # typed Website Engine client (serde payloads, timeouts, sanitized errors)
-      marketing_engine.rs # typed Marketing Engine client; offline/test transport injectable
-    assistant/            # orchestrator + knowledge-answer, lead-review, lead-submit, lead-reconcile
-    marketing/            # handoff state machine, certified-intake adapter seam
-    content/              # phase 3+
-    translation/          # phase 5+
-    building/             # phase 4+
-    publishing/           # phase 4+
-    analytics/            # phase 7+
-    integrations/         # phase 3+
-    social/               # phase 8+
-    monitoring/           # phase 7+
-    checkers/
-  tests/                  # cargo integration tests, offline fixtures only
-  .agents/skills/<skill>/SKILL.md
-```
-
-This is the cargo layout; module directories for phases beyond phase 1 stay placeholders until their phase ships.
+See [AGENTS.md](../AGENTS.md#layout) for the source layout.
 
 ## 4. Lead-first assistant
 
@@ -129,34 +118,37 @@ Use a stable submission identity scoped to tenant/site/session/confirmed revisio
 
 On timeout, reconcile by the same authenticated mapping and key. Never create a new key merely because the response was lost. If there is no remote commit and confirmed transient fields are gone, ask the visitor to review and resubmit.
 
-The old project's inspected `ingestLead`/`receive_lead` path does not establish local-only durability: replay may forward staged leads to CRM. Implement against a versioned local-only contract only after that project's owner supplies unique dedupe, atomic receipt, receipt lookup, retention/inbox, replay exclusion and recovery evidence. Do not fabricate endpoint names or assume a request flag disables forwarding.
+Marketing's current `ingestLead` and `receive_lead` path is not local-only: a replay may forward staged leads to a CRM. Build against a new, versioned contract only after Marketing's owner provides evidence of unique keys, atomic receipts, receipt lookup, retention, a restricted inbox, replay exclusion and recovery. Do not invent operation names or assume that a flag turns forwarding off.
 
 Lead capture is not conversion export, enrichment, automatic qualification or visitor follow-up. Internal lead notifications remain owned by Marketing Engine and contain only an inbox link and non-PII metadata.
 
-## 5. Gateway clients, skills and CLI
+## 5. Clients, skills and commands
 
 Use one Website Engine client and a separate Marketing client. Send JWT and `Part-Id` to the authorized gateway endpoint; derive server context from authenticated scope. Clients are typed Rust structs with `serde` payloads validated against the versioned engine contract snapshot; no dynamic JSON is constructed at call sites. Use typed requests, timeouts, sanitized errors and an explicit retry policy. Keep per-tenant identity and service permissions intact across handoffs.
 
-Define fixtures and compatibility checks before implementing operations. Existing Marketing operation names are reference observations, not a stable local-only contract. Human ad decisions must be submitted by the workbench directly under the person's identity, not proxied as an agent approval.
+Add recorded examples and contract checks before a new operation. Marketing's current operation names are observations, not a stable contract. A person's advertising decision goes from the Workbench to Marketing under that person's identity, never through the Agent.
+
+The table shows the intended skills. **Skills marked † have no file in `.agents/skills/` yet.**
 
 | Orchestrator | Execution skills | Outputs and boundaries |
 |---|---|---|
 | Assistant | knowledge-answer, lead-review, lead-submit, lead-reconcile | Answers and visitor-confirmed local handoff only |
-| Content | content-import, content-amend, translation-request, content-check | Drafts, immutable source lineage, review requests |
-| Release | manifest-build, release-preflight, pr-open, deployment-observe | Approved manifest and provider observations; CI deploys |
-| Performance | analytics-sync, search-performance-report, geo-observe, content-performance-review, enhancement-propose | Evidence-linked draft proposals |
-| Social | social-draft, social-preflight, social-dispatch, social-reconcile | Exact-approved destination operations |
+| Content | content-import, content-amend, translation-request†, content-check† | Drafts, immutable source lineage, review requests |
+| Release | manifest-build, release-preflight, pr-open†, deployment-observe | Approved manifest and provider observations; CI deploys |
+| Performance | analytics-sync†, search-performance-report†, geo-observe, content-performance-review, enhancement-propose | Evidence-linked draft proposals |
+| Social | social-draft, social-preflight, social-dispatch†, social-reconcile | Exact-approved destination operations |
+| Languages | locale-policy, artifact-generate, cutover-preflight | Policies, generated files and a coverage report; never publishes |
 | Monitoring | freshness-check, stale-source-check, recovery-sweep | Events and review candidates; no automatic public changes |
 
-The proposed `wms` CLI groups are `assistant`, `leads`, `connections`, `content`, `translations`, `checks`, `releases`, `deploys`, `analytics`, `geo`, `enhancements`, `social`, `monitoring` and `schedules`. Lead commands expose sanitized handoff metadata by default; PII reads require Marketing Engine permission.
+The [runbook](CLI_RUNBOOK.md#3-commands) lists the commands that exist: `assistant`, `leads`, `content`, `release`, `performance`, `social`, `locales` and `monitoring`. Reading contact details needs Marketing's permission, and no command does so. No command records a human decision.
 
-Document `--json`, preview/apply semantics, explicit site/environment/account, idempotency requirements and exit codes: 0 success, 1 failure, 2 blocked on review, 3 pending approval, 4 pending reconciliation. Validate code 4 against the shared contract before consumers rely on it. No CLI command grants a human decision to an agent.
+Exit codes are 0 for success, 1 for failure, 2 for blocked on review, 3 for waiting on approval and 4 for an unknown result. Consumers must confirm that they handle code 4 before relying on it.
 
 ## 6. Ads through the existing Marketing Engine
 
 Support OpenAI Ads and Google Ads first, with all campaign state, credential-bearing adapters, account readiness, human decisions, spend checks, dispatch and reporting inside the old project. This runtime may prepare a draft proposal or request a source-labeled report through allowed gateway operations.
 
-The prior review found provider-only credential caching (C28), incomplete live OpenAI Ads certification, and no Google Ads adapter. Reverify the findings at pinned revisions. Require tenant/account isolation, exact-draft human identity checks, budget/currency/timezone policy, reporting and unknown-write reconciliation separately per provider.
+An earlier review of Marketing found credentials cached by provider only (C28), incomplete live certification for OpenAI Ads and no Google Ads adapter. Recheck these at a fixed revision. Require tenant/account isolation, exact-draft human identity checks, budget/currency/timezone policy, reporting and unknown-write reconciliation separately per provider.
 
 No duplicate campaign model, ad worker, spend authority or provider SDK belongs here. No claim is made that either live provider account is ready. Block unsupported operations visibly while unrelated content work continues.
 
@@ -237,31 +229,39 @@ Do not retry an ambiguous write simply because a lease expired. Use provider ide
 
 ## 10. Delivery backlog
 
-Prioritize A-00–A-02. Keep live mode blocked by default. First demonstrate a scoped, read-only gateway call in an authorized test environment. Then connect the visitor relay and approved model to synthetic data. Enable submission only against a certified Marketing contract. Prove that a timeout leads to lookup by the original key, never a second submission under a new key.
+A-00 to A-02 come first. **"Built" means that the code exists and is tested offline. It does not mean that the package is accepted.**
 
-| Package | System phase | Deliverables | Exit evidence | Implementation and limits | Evidence pointer |
-|---|---|---|---|---|---|
-| A-00 Contracts | 0 | Gateway clients/fixtures, reference revisions, capability matrix and model/privacy decisions | Compatible identity, session and Marketing contracts accepted | Typed clients and v0.8 fixture available; `src/cli.rs` is 3572 lines, `src/main.rs` is 27 lines; gateway integration and privacy approval pending | `src/gateway/`, `src/config.rs`, `src/exit_codes.rs`; `tests/contract_fixtures.rs`, `tests/engine_schema_contract.rs` |
-| A-01 Assistant | 1 | Approved retrieval, disclosure, structured fields, confirmation, budgets, abuse controls | Quality evaluation, accessible fallback and tenant/session adversarial checks pass | Code delivered against offline fixtures; `src/assistant/` covers knowledge answer, model, pin, session, lead review/submit/reconcile; no live provider | `src/assistant/`; `tests/assistant_flow.rs` |
-| A-02 Local lead delivery | 1 | Stable handoff, receipt lookup, restart/timeout recovery and redaction | Concurrent same-key tests, durable receipt and zero CRM dispatch proven | Code delivered against offline fixtures; `src/marketing/` covers handoff state machine and certified intake seam; live intake gated on Marketing certification (ANALYSIS_AND_KICKOFF §4.3) | `src/marketing/`; `tests/handoff_state_machine.rs`, `tests/intake_concurrency.rs`, `tests/reconcile_flow.rs` |
-| A-03 Marketing ads | 2 | Thin draft/report integration and account-specific readiness | Marketing owner certifies each provider; agent cannot approve/spend | Not delivered (open gate) | — |
-| A-04 Content/import | 3 | Shadow import, amendment and version lineage skills | Pinned inventory parity and replayable imports | Code delivered | `src/content/`; `tests/content_flow.rs`, `tests/cli_content_release.rs` |
-| A-05 Release | 4 | Manifest/checks, PR/CI observation and reconciliation | Disposable deployment, stale authorization and rollback scenarios pass | Code delivered (fenced runs, observations, reconciliation) | `src/release/`; `tests/release_flow.rs` |
-| A-06 Locales/cutover | 5–6 | Translation policies, SEO artifacts, property onboarding, cutover runbook | Required locales, RTL and reverse-cutover accepted | Policy operations, sitemap, hreflang, llms.txt and coverage checks exist. Presence alone does not prove translation approval, source freshness or cutover parity. | `src/locales/`; `tests/locales_flow.rs` |
-| A-07 Performance/ops | 7 | Analytics/GEO, enhancement proposals, paused schedules and recovery sweeps | Provenance/freshness visible; no automatic content approval | Schedule controls, observations and diagnostic sweeps exist. Verify deployed scheduling, provider ingestion and recovery separately. | `src/performance/`, `src/monitoring/`; `tests/performance_flow.rs`, `tests/monitoring_flow.rs` |
-| A-08 Social | 8 | Three adapters, approval preflight, fenced dispatch and receipt reconciliation | Destination-specific approval and ambiguous-write scenarios pass | Code-complete at the contract layer; live providers not exercised | `src/social/`; `tests/social_flow.rs` |
+| Package | System phase | Scope | Status | Accepted when |
+|---|---|---|---|---|
+| A-00 Contracts | 0 | Typed clients, recorded examples, model and privacy decisions | Built against Engine schema v0.8. Gateway connection and privacy approval are open. | Identity, session and Marketing contracts are agreed |
+| A-01 Assistant | 1 | Approved answers, disclosure, confirmation, budgets and abuse limits | Built; no live model | Quality, accessible fallback and hostile-input tests pass |
+| A-02 Lead delivery | 1 | Stable handoff, receipt lookup, recovery and redaction | Built; live intake waits for Marketing. Engine write errors are ignored. | Concurrent submissions create one lead, the receipt is durable and nothing reaches a CRM |
+| A-03 Marketing ads | 2 | Draft and report integration | Not started | Marketing certifies each provider, and the Agent cannot approve or spend |
+| A-04 Content import | 3 | Import, amend and version | Built | The import matches the source site and can be repeated |
+| A-05 Release | 4 | Manifests, deployment claims, observations and reconciliation | Built; no real CI or provider | A disposable deployment, a stale approval and a rollback are tested |
+| A-06 Languages and cutover | 5–6 | Policies, sitemaps, language maps, `llms.txt` and coverage report | Built; does not prove that translations are approved or current | Required languages, right-to-left layouts and reverse cutover are accepted |
+| A-07 Performance and operations | 7 | Observations, proposals, paused schedules and sweeps | Built; no analytics import and no running scheduler | Source and freshness are visible, and nothing is approved automatically |
+| A-08 Social | 8 | Drafts, claims, outcomes and reconciliation | Built; no live provider adapter | Approvals per destination and unknown results are tested with each provider |
 
-Historical evidence: `cargo test` recorded 84 passing tests on December 12, 2026. Repeat the suite at the candidate revision. Report offline, gateway and provider results separately. Status as of December 24, 2026: the source footprint has grown — `src/cli.rs` is 3572 lines and `src/main.rs` is 27 lines — and A-00 through A-02 are exercised by the integration tests listed below.
+On 2026-12-25, the offline suite passed all 118 tests. Two of those are the real-Engine checks, which did nothing because no Engine was configured. Run the suite again on the version you intend to release, and report offline, gateway and provider results separately.
 
-## 10.1 Evidence index
+### 10.1 Evidence index
 
-Absolute paths to the Rust source and integration test files that exercise each work package. Paths are rooted at `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\`.
+Source paths start at `src/` and test paths at `tests/`.
 
-| Package | Rust source | Integration tests |
+| Package | Source | Tests |
 |---|---|---|
-| A-00 Contracts | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\gateway\mod.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\gateway\website_engine.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\gateway\marketing_engine.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\config.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\exit_codes.rs` | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\contract_fixtures.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\engine_schema_contract.rs` |
-| A-01 Assistant | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\mod.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\knowledge_answer.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\model.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\pin.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\session.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\lead_review.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\lead_submit.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\assistant\lead_reconcile.rs` | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\assistant_flow.rs` |
-| A-02 Local lead delivery | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\marketing\mod.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\marketing\handoff.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\src\marketing\intake.rs` | `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\handoff_state_machine.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\intake_concurrency.rs`, `C:\Users\bibo7\gitrepo\continuumint\website_management_agent_system\tests\reconcile_flow.rs` |
+| A-00 | `gateway/`, `config.rs`, `exit_codes.rs` | `contract_fixtures.rs`, `engine_schema_contract.rs`, `phase_1_acceptance.rs` |
+| A-01 | `assistant/` | `assistant_flow.rs`, `phase_1_acceptance.rs` |
+| A-02 | `assistant/lead_*.rs`, `marketing/` | `handoff_state_machine.rs`, `intake_concurrency.rs`, `reconcile_flow.rs`, `phase_1_acceptance.rs` |
+| A-03 | None | None |
+| A-04 | `content/` | `content_flow.rs`, `cli_content_release.rs` |
+| A-05 | `release/` | `release_flow.rs`, `cli_content_release.rs` |
+| A-06 | `locales/` | `locales_flow.rs` |
+| A-07 | `performance/`, `monitoring/` | `performance_flow.rs`, `monitoring_flow.rs` |
+| A-08 | `social/` | `social_flow.rs` |
+
+`real_engine_roundtrip.rs` checks the client against a real Engine test server. It passes without checking anything unless `WMS_ENGINE_URL` is set.
 
 ## 11. Testing, operations and completion criteria
 

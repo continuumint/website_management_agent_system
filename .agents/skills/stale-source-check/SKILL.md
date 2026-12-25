@@ -1,41 +1,41 @@
 ---
 name: stale-source-check
-description: Flagging sources by the recorded completeness vocabulary (complete=false, missingSources) and only a configured staleness threshold; PAUSED by default (E-ANA-01, A-07).
+description: "Flag recorded data sources that are incomplete, or older than a limit you set, using wms monitoring. Paused by default; read-only."
 ---
 
 # stale-source-check
 
-A monitoring schedule. Its default state is PAUSED: it does nothing
-until an operator enables it for the session.
+Flags performance sources that are incomplete or too old.
 
-## Default state
+**It is paused by default** and does nothing until an operator enables it.
 
-- `wms monitoring schedules` lists it PAUSED.
-- Enable explicitly (recorded operator action):
-  `wms monitoring enable --schedule stale-source-check`
-  (recorded to `<state-dir>/monitoring-schedules.json`).
-- Disable: `wms monitoring disable --schedule stale-source-check`.
+## Command
 
-## Trigger
+```sh
+wms monitoring schedules
+wms monitoring enable --schedule stale
+wms monitoring run --schedule stale [--site <site-uuid>] \
+  [--stale-after-hours <hours>]
+wms monitoring disable --schedule stale
+```
 
-`wms monitoring run stale --site <site-uuid> [--stale-after-hours N]`
-(after enabling). A run of a paused schedule refuses with exit 1.
+- Leave out `--site` to cover the whole tenant.
+- Running it while it is paused stops with exit code 1.
+- `enable` permits a run; it does not start a timer. The setting and its time are saved in `monitoring-schedules.json` in the state folder.
 
-## Data sources
+## What it reads
 
-Only recorded engine rows are read, never written. The report reads
-`metricsSnapshotList(MetricsSnapshotList)` and flags on the recorded
-E-ANA-01 vocabulary exactly as persisted:
+Metrics snapshots, flagged for any of these reasons:
 
-- `complete=false` — the recorded completeness flag.
-- non-empty `missingSources` — the recorded gap list.
-- `stale-window` — only when `--stale-after-hours` was configured on
-  the run AND the recorded `windowEnd` is older than the threshold.
+| Flag | Reason |
+|---|---|
+| `complete=false` | The source was recorded as incomplete |
+| `missingSources` | The record lists missing sources |
+| `stale-window` | `windowEnd` is older than `--stale-after-hours` |
 
-## Honesty rule
+It never writes to the Engine.
 
-Without `--stale-after-hours` the report records
-`staleAfterHours: "not configured"` and fires no age flag; there is
-no silent default threshold. The `complete` flag and the gap list are
-reported exactly as recorded; missing data is reported as missing,
-and nothing synthesizes completeness or a threshold.
+## Rules
+
+- There is no default age limit. Without `--stale-after-hours`, the report says `not configured` and flags nothing for age.
+- Report completeness and gaps exactly as recorded. Missing data stays missing.

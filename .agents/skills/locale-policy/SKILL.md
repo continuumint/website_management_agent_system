@@ -1,36 +1,29 @@
+---
+name: locale-policy
+description: "Read or replace a site's required and optional languages, using wms locales policy."
+---
+
 # locale-policy
 
-Execution skill of the Agent orchestrator (contract v0.5, A-06).
-Reads the site's translation policy pointer and superscedes it as a
-review-bound, compare-and-set write (`putTranslationPolicyVersion`).
-The engine computes the locale counts; the agent never re-derives
-them.
+Reads or replaces the translation policy: which languages a site must have and which are optional.
 
-## Preconditions
-- Hash-verified business policy resolves the contracted operations.
-- `required` lists at least one locale; `optional` may be empty.
-- Superseding an existing pointer names the CURRENT pointer's
-  revision (`--expected-revision`); a stale value is rejected
-  engine-side and the write never lands.
+## Command
 
-## Invocation
-```
-wms locales policy get --site <site> [--json]
+```sh
+wms locales policy get --site <site>
 wms locales policy put --site <site> --required <loc,loc> \
   [--optional <loc,loc>] [--stale-after-hours <hours>] \
-  [--expected-revision <n>] [--apply] [--json]
+  [--expected-revision <n>] [--apply]
 ```
 
-## Behavior
-- `get` reports the pointer with its engine-computed
-  required/optional counts, or "none" honestly.
-- `put` without `--apply` is a preview: no engine call, no pointer
-  movement.
-- The write version-guards itself: a correct `--expected-revision`
-  advances the pointer to the next version; a stale one fails with a
-  structured contract error and exit code 1, and nothing changes.
+Without `--apply`, `put` is a preview.
 
-## Output
-`put --apply --json`: `policy` (policyUuid, version, revision,
-status, requiredLocales, optionalLocales, counts). Exit 0 on a
-landed write, 1 on a stale compare-and-set.
+## Rules
+
+- Name at least one required language.
+- To replace a policy, first run `get` and pass its revision as `--expected-revision`. If someone changed it in the meantime, nothing is saved and the exit code is 1. Read it again.
+- The Engine counts the languages. Do not work out the counts yourself.
+
+## Result
+
+`policy`, with its ID, version, revision, status, languages and counts. If there is no policy, `get` says so.

@@ -1,42 +1,34 @@
+---
+name: enhancement-propose
+description: "Draft a content improvement tied to a recorded insight and an exact content version, using wms performance propose."
+---
+
 # enhancement-propose
 
-Execution skill of the Assistant orchestrator (contract v0.6, E-08,
-A-07). Authors an evidence-bound enhancement draft
-(`createEnhancementProposal`): the proposed text plus its limitations,
-bound to the exact insight and baseline content version, routed to
-human review.
+Suggests new text for a page and links it to the evidence. **It is only a draft.** A person accepts or rejects it in the Workbench.
 
-## Preconditions
-- The insight bound by `--insight` was recorded for the site (missing
-  -> `CONFLICT`, foreign partition -> `TENANT_SCOPE_INVALID`); the
-  proposal binds the exact baseline content version (`String!`).
-- If the recorded insight moved off a different baseline, the proposal
-  binds to it anyway and the engine marks the chain stale
-  (`STALE_SUBJECT`); authoring against a stale chain is refused.
+## Before you start
 
-## Invocation
-```
+- The insight is recorded for this site. A missing one returns `CONFLICT`; one from another tenant returns `TENANT_SCOPE_INVALID`.
+- You know the exact content version that the insight describes.
+
+## Command
+
+```sh
 wms performance propose --site <site> --insight <insight-uuid> \
-  --baseline-version <version-uuid> --proposed-text <text|@file.txt> \
-  [--target-version <version-uuid> --limitations <file.json>] [--json]
+  --baseline-version <version-uuid> --proposed-text "<text>" \
+  [--target-version <version-uuid>] [--limitations @<file.json>] [--apply]
 ```
 
-## Behavior
-- The proposal is a DRAFT: `status` stays `proposed` on the engine and
-  no agent path flips it. Acceptance is a HUMAN-ONLY mutation
-  (`acceptEnhancementProposal`), and its `approvedBy` argument is a
-  rejection trap for forged callers, not an input.
-- `limitations` is stored verbatim with the draft; it records the
-  bounds of the evidence, which is what the human reviews against.
-- Acceptance (if a person grants it in the workbench) writes the
-  proposed text as a DRAFT revision - never a new content version -
-  so the human's own review flow stays authoritative.
-- Provisioning (`linkGithubRepository` / `assignDomain`) is
-  person-only and is NOT on this skill or any agent surface; the
-  resulting mapping records are read through
-  `githubRepositoryList` / `domainAssignmentList` only.
+Without `--apply`, this is a preview. `--proposed-text` also takes `@file.txt`. `--limitations` takes JSON text or `@file.json`; the `@` is required for a file.
 
-## Output
-`--json`: `proposalUuid`, `insightUuid`,
-`baselineContentVersionUuid`, `targetContentVersionUuid`, `status`,
-`limitations`. Exit 0. The decision arrives later, from the workbench.
+## Rules
+
+- `STALE_SUBJECT` means that the insight no longer matches that version. Start from current evidence.
+- State the limits of the evidence. The reviewer relies on them.
+- Accepting a proposal creates a draft revision. That draft still needs its own content review.
+- You cannot accept proposals, link repositories or assign domains.
+
+## Result
+
+`proposalUuid`, `insightUuid`, `baselineContentVersionUuid`, `targetContentVersionUuid`, `status`, `limitations`. Exit code 0. The status stays `proposed` until a person decides.

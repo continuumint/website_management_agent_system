@@ -1,42 +1,36 @@
 ---
 name: freshness-check
-description: Reading per-source freshness from recorded metrics snapshot windows and GEO observation timestamps; PAUSED by default (plan §7 A-07).
+description: "Report how old each recorded metric and observation is, using wms monitoring. Paused by default; read-only."
 ---
 
 # freshness-check
 
-A monitoring schedule. Its default state is PAUSED: it does nothing
-until an operator enables it for the session.
+Reports the age of recorded performance data.
 
-## Default state
+**It is paused by default** and does nothing until an operator enables it.
 
-- Registered paused. Verify with
-  `wms monitoring schedules` (every schedule lists `PAUSED`).
-- Enabling is an explicit operator action and is recorded:
-  `wms monitoring enable --schedule freshness-check`
-  (recorded to `<state-dir>/monitoring-schedules.json`; the action
-  and its timestamp are the record of who enabled it).
-- Disable the same way with `wms monitoring disable --schedule
-  freshness-check`.
+## Command
 
-## Trigger
+```sh
+wms monitoring schedules
+wms monitoring enable --schedule freshness
+wms monitoring run --schedule freshness [--site <site-uuid>]
+wms monitoring disable --schedule freshness
+```
 
-`wms monitoring run freshness --site <site-uuid>` (after enabling).
-A run of a paused schedule refuses with exit 1.
+- Leave out `--site` to cover the whole tenant.
+- Running it while it is paused stops with exit code 1.
+- `enable` permits a run; it does not start a timer. The setting and its time are saved in `monitoring-schedules.json` in the state folder.
 
-## Data sources
+## What it reads
 
-Only recorded engine rows are read, never written:
+- Metrics snapshots: the end of the recorded time window, `windowEnd`.
+- AI search observations: the recorded time, `observedAt`, and status.
 
-- `metricsSnapshotList`: per snapshot the recorded `windowEnd`.
-- `geoObservationList(GEOObservationList)`: per observation the
-  recorded `observedAt` timestamp and status.
+It never writes to the Engine.
 
-## Honesty rule
+## Rules
 
-The report derives age only from a recorded window: age =
-check-time − the recorded `windowEnd`. A snapshot with no recorded
-window is reported `no-window` with the window `absent`; it is never
-invented, inferred, or back-dated. A window whose timestamp does not
-parse is reported `unparsable-window`. Missing data is reported as
-missing.
+- Age is the time of the check minus the recorded time. Never guess a missing one.
+- A snapshot without a window is reported as `no-window`.
+- A time that cannot be read is reported as `unparsable-window`.

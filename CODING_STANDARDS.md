@@ -1,5 +1,15 @@
 # Coding Standards — Autonomous AI Coding Agent Engineering Standards
 
+| You are about to… | Read |
+|---|---|
+| Write code | [2. Core principles](#2-core-engineering-principles), then [Python](#4-python-engineering-standards) or [TypeScript](#5-typescript-engineering-standards) |
+| Check code | [6. Linting and types](#6-linting-formatting-and-static-analysis) and [8. Testing](#8-automated-testing) |
+| Work alongside other agents | [11. Multi-agent work](#11-multi-agent-and-git-worktree-coordination) |
+| Commit | [12. Pre-commit checks](#12-git-pre-commit-hooks-and-quality-enforcement) and [14. Repository hygiene](#14-repository-hygiene-and-change-scope) |
+| Report work as finished | [15. Completion criteria](#15-completion-and-acceptance-criteria) |
+
+This baseline is shared by every project in the repository, and all copies are identical. Change them together. Each project's `AGENTS.md` gives its real commands and adds its own rules. The tool names and settings below are defaults for new projects, so a project may not have them all. Rust projects use `cargo fmt`, `cargo clippy` and `cargo test` in their place.
+
 ## 1. Purpose and Scope
 
 This document defines mandatory engineering, code-quality, validation, and Git workflow standards for AI coding agents operating in this repository.

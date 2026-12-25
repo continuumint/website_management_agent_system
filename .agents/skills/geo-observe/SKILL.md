@@ -1,34 +1,38 @@
+---
+name: geo-observe
+description: "Record whether an AI search surface cited the site for a set of queries, using wms performance observe."
+---
+
 # geo-observe
 
-Execution skill of the Assistant orchestrator (contract v0.6, E-08,
-A-07). Records one GEO citation observation (`recordGeoObservation`):
-what a query cohort met when retrieving or citing site content on a
-given surface.
+Records one observation from one AI search surface: was the site cited?
 
-## Preconditions
-- Hash-verified business policy resolves the contracted operations.
-- `status` is reported exactly as observed: `cited | not-observed |
-  unavailable | not-checked`. Unavailability is never converted into a
-  visibility score or a zero (plan §8, E-ANA-01).
+## Command
 
-## Invocation
-```
-wms performance observe --site <site> --query-cohort <cohort> \
-  --status <cited|not-observed|unavailable|not-checked> \
-  [--citation-refs <ref,ref> --locale <locale> --surface <surface> \
-   --observed-at <iso-8601> --evidence-notes <file.json>] [--json]
+```sh
+wms performance observe --site <site> --query-cohort "<queries>" \
+  --status <status> [--citation-refs <ref,ref>] [--locale <locale>] \
+  [--surface <surface>] [--observed-at <iso-8601>] \
+  [--evidence-notes @<file.json>] [--apply]
 ```
 
-## Behavior
-- The status is persisted exactly; the evidence notes are stored
-  verbatim and never interpreted.
-- An identical call (site, cohort, locale, surface, status,
-  observed_at) replays the stored row (`replayed = true`); the
-  observation hash dedupes, never duplicating evidence.
-- Citations record optional provenance; empty refs are dropped.
-- The observation never asserts an outcome beyond what was reported.
+Without `--apply`, this is a preview.
 
-## Output
-`--json`: `observationUuid`, `observationHash`, `status`,
-`observedAt`, `citationRefs`, `replayed`. Exit 0. Preview (`--apply`
-omitted) renders the exact request with no write.
+Pass JSON as text, or as `@file.json`. The `@` is required for a file.
+
+| Status | Use when |
+|---|---|
+| `cited` | The answer cited the site |
+| `not-observed` | You checked, and the site was not cited |
+| `unavailable` | The surface could not be reached |
+| `not-checked` | Nobody checked |
+
+## Rules
+
+- Record what you saw. **Never turn "unavailable" or "not checked" into a zero or a score.**
+- One observation does not measure overall visibility.
+- Repeating the same observation returns the stored one with `replayed = true`.
+
+## Result
+
+`observationUuid`, `observationHash`, `status`, `observedAt`, `citationRefs`, `replayed`. Exit code 0.

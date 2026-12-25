@@ -1,32 +1,37 @@
+---
+name: lead-reconcile
+description: "Settle a lead handoff whose result is unknown by looking up its original submission key, using wms leads reconcile."
+---
+
 # lead-reconcile
 
-Execution skill of the Assistant orchestrator (plan §5, kickoff §4.3).
-Resolves a pending handoff against the ORIGINAL submission key.
+Use this after `wms leads submit` returns exit code 4. It finds out whether Marketing received the lead, using the original key.
 
-## Preconditions
-- A handoff in `PendingReconciliation` (a lost response).
-- Receipt lookup by the same key under the mapped tenant; lookup never
-  has CRM side effects (kickoff §4.3 item 4 — fixture-only until
-  certification).
+## Command
 
-## Invocation
-```
-wms leads reconcile --handoff-uuid <uuid> [--receipt-found auto|found|absent|unknown] \
-  [--receipt-reference <ref>] [--json]
-wms leads get --handoff-uuid <uuid> [--json]
+```sh
+wms leads get --handoff-uuid <uuid>
+wms leads reconcile --handoff-uuid <uuid> \
+  [--receipt-found auto|found|absent|unknown] [--receipt-reference <ref>]
 ```
 
-## Behavior
-- Found → the handoff records Received with the durable receipt
-  reference (exit 0).
-- Explicit absence → `Failed`; the confirmed transient fields are gone
-  and no remote commit exists, so ask the visitor to review and
-  resubmit (exit 1). PII is never reconstructed from logs.
-- Unknown/inconclusive → the outcome-unknown write stays pending
-  (exit 4); do NOT resubmit; the key is unchanged.
-- `auto` (default) lets the receipt lookup decide; a failed lookup
-  forwards an inconclusive round rather than a false absence.
+**`reconcile` has no preview.** The default, `auto`, looks up the receipt.
 
-## Output
-`--json`: `recoveryState`, `handoffUuid`, `resolved`,
-`remoteReceiptReference`.
+Use `found` or `absent` only when you have evidence from Marketing. A failed lookup is `unknown`, not `absent`.
+
+## Outcomes
+
+| Finding | Recorded as | Exit code | Next step |
+|---|---|---|---|
+| Receipt found | Received | 0 | Done |
+| Confirmed absent | Failed | 1 | Ask the visitor to review and submit again |
+| Unclear | Still pending | 4 | Try later with the same key. **Do not submit again.** |
+
+## Rules
+
+- The lookup must not send anything to a CRM.
+- Never rebuild contact details from logs.
+
+## Result
+
+`recoveryState`, `handoffUuid`, `resolved`, `remoteReceiptReference`.

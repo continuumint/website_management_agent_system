@@ -1,50 +1,41 @@
 ---
 name: recovery-sweep
-description: An evidence-only enumeration of parked reconciliation states across release, social and marketing handoffs; PAUSED by default (plan §7 A-07).
+description: "List deployments, social posts and lead handoffs whose results are still unknown, using wms monitoring. Paused by default; read-only."
 ---
 
 # recovery-sweep
 
-A monitoring schedule. Its default state is PAUSED: it does nothing
-until an operator enables it for the session.
+Lists work that is waiting for reconciliation, so that a person can follow it up.
 
-## Default state
+**It is paused by default** and does nothing until an operator enables it.
 
-- `wms monitoring schedules` lists it PAUSED.
-- Enable explicitly (recorded operator action):
-  `wms monitoring enable --schedule recovery-sweep`
-  (recorded to `<state-dir>/monitoring-schedules.json`).
-- Disable: `wms monitoring disable --schedule recovery-sweep`.
+## Command
 
-## Trigger
+```sh
+wms monitoring schedules
+wms monitoring enable --schedule sweep
+wms monitoring run --schedule sweep [--site <site-uuid>]
+wms monitoring disable --schedule sweep
+```
 
-`wms monitoring run sweep [--site <site-uuid>]` (after enabling).
-A run of a paused schedule refuses with exit 1.
+- Leave out `--site` to cover the whole tenant.
+- Running it while it is paused stops with exit code 1.
+- `enable` permits a run; it does not start a timer. The setting and its time are saved in `monitoring-schedules.json` in the state folder.
 
-## Data sources
+## What it reads
 
-Only recorded engine rows are read, never written. The sweep reads:
-- release: `releaseManifestList` and each manifest's
-  `deployRunsByManifest`, matching runs parked at
-  `pending_reconciliation`;
-- social: `socialPostDraftsBySite` → `socialPostVersionsByDraft` →
-  `socialPublicationsByVersion`, matching publications parked at
-  `pending_reconciliation`;
-- marketing: `leadHandoffList(recoveryState: PendingReconciliation)`.
+- Deployment runs, social publications and lead handoffs recorded as pending reconciliation.
 
-## Evidence-only rule
+**It does not find handoffs stuck in `Submitting`.** Look for those in the Engine.
 
-Findings are recorded pointers (surface, subject uuid, state, and a
-pointer object locating the row). The sweep carries no mutation path:
-it never completes a deploy run, never resolves or retries a social
-publication, never reconciles a lead handoff, and never re-dispatches
-any write. Reconciliation stays the existing explicit commands
-(`wms release reconcile`, `wms social reconcile`, `wms leads
-reconcile`), which a person runs after reviewing the pointers.
+It never writes to the Engine.
 
-## Exit behavior
+## Rules
 
-A sweep with parked findings still exits 0: findings ARE the expected
-product, and the `--json` payload carries them. Absence or
-inconclusiveness is reported as such; the sweep never proves a write
-failed and never concludes success from a finding.
+- Report what you find. Never complete, retry, resend or reconcile anything here.
+- A finding does not prove that the work failed or succeeded.
+- A person reviews each finding, then runs `wms release reconcile`, `wms social reconcile` or `wms leads reconcile`.
+
+## Result
+
+Exit code 0, even when there are findings. Each one names its area, record, state and location.

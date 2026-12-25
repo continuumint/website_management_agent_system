@@ -1,32 +1,45 @@
+---
+name: lead-submit
+description: "Hand over a lead that the visitor has confirmed, using wms leads submit. Offline only until Marketing is certified."
+---
+
 # lead-submit
 
-Execution skill of the Assistant orchestrator (plan §5, kickoff §4.3).
-Performs the visitor-confirmed local lead handoff.
+Hands a confirmed lead to Marketing and records the outcome in the Engine.
 
-## Preconditions
-- A lead-review confirmation digest for the exact field revision.
-- Live Marketing intake stays hard-gated: the live transport refuses
-  until the Marketing Engine owner certifies local-only intake
-  (kickoff §4.3). Offline runs use the simulated engines.
+**This works only against simulated services.** Live intake is refused until Marketing's owner proves that it stays local.
 
-## Invocation
-```
+## Before you start
+
+You need the confirmation code from [lead-review](../lead-review/SKILL.md) for exactly these fields.
+
+## Command
+
+```sh
 wms leads submit --site <site> --token <visitor-token> \
-  --consent-policy-version <v> [--field name=<value>]... \
-  [--apply --confirm <digest>] [--submission-key <key>] [--json]
+  --consent-policy-version <version> --field name=<value> [--field ...] \
+  [--submission-key <key>] [--apply --confirm <code>]
 ```
 
-## Behavior
-- Default is preview (no writes; exit 0).
-- `--apply`: `prepareLeadHandoff` (mints or reuses the stable
-  submission key, HMACs the exact payload) → `Submitting` → certified
-  local-only intake with the SAME key → outcome record.
-- Exit codes: `0` durable receipt confirmed; `1` definite structured
-  rejection or bad input; `4` outcome unknown (pending reconciliation —
-  never resubmit, never mint a new key).
-- Contact values flow only into typed intake arguments; never logged,
-  echoed, or fingerprinted here (the engine stores the HMAC only).
+Without `--apply`, this is a preview.
 
-## Output
-`--json`: `recoveryState`, `handoffUuid`, `submissionKey`,
-`remoteReceiptReference`, `outcome`.
+## Exit codes
+
+| Code | Meaning | Next step |
+|---|---|---|
+| 0 | Marketing returned a receipt, or the preview is valid | Done |
+| 1 | Refused, or bad input | Tell the visitor what to fix |
+| 4 | Result unknown | Use [lead-reconcile](../lead-reconcile/SKILL.md). **Do not submit again or change the key.** |
+
+## Rules
+
+- Keep the submission key. Every retry and lookup uses it.
+- Different data under the same key returns `CONFLICT`.
+- Never print or log contact values. The Engine stores only a fingerprint.
+- "Received" means that Marketing has the lead. It does not mean that anyone has contacted the visitor.
+
+## Result
+
+`recoveryState`, `handoffUuid`, `submissionKey`, `remoteReceiptReference`, `outcome`.
+
+> **Known defect:** errors from recording the outcome in the Engine are ignored, so "received" does not prove that the Engine stored the receipt.

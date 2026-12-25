@@ -1,41 +1,37 @@
+---
+name: content-performance-review
+description: "Record a performance insight: a hypothesis with its evidence, time windows and confounders, using wms performance insight."
+---
+
 # content-performance-review
 
-Execution skill of the Assistant orchestrator (contract v0.6, E-08,
-A-07). Authors a content insight (`createContentInsight`: hypothesis +
-windows + verbatim confounder notes) over recorded evidence, and reads
-the observation/insight/proposal listings.
+Records what the evidence suggests about a page. **It never claims that a change caused an improvement.** The reader decides what the evidence means.
 
-## Preconditions
-- Every referenced geo observation and metrics snapshot was recorded
-  in this tenant partition (missing -> `CONFLICT`, foreign partition
-  -> `TENANT_SCOPE_INVALID`); the runtime pre-validates the listing.
-- The insight NEVER asserts causal improvement from before/after
-  windows (plan §8): the payload carries the hypothesis, both windows
-  and the confounder notes verbatim, and no causal field exists.
+## Before you start
 
-## Invocation
-```
-wms performance insight --site <site> --hypothesis <hypothesis> \
+Every observation and metrics snapshot you cite must already be recorded for this tenant. A missing one returns `CONFLICT`; one from another tenant returns `TENANT_SCOPE_INVALID`.
+
+## Command
+
+```sh
+wms performance insight --site <site> --hypothesis "<hypothesis>" \
   --observation-uuids <uuid,uuid> --metrics-snapshot-uuids <uuid,uuid> \
   [--baseline-version <uuid>] \
-  [--baseline-window-start <iso> --baseline-window-end <iso> \
-   --comparison-window-start <iso> --comparison-window-end <iso> \
-   --confounder-notes <file.json>] [--json]
+  [--baseline-window-start <iso> --baseline-window-end <iso>] \
+  [--comparison-window-start <iso> --comparison-window-end <iso>] \
+  [--confounder-notes @<file.json>] [--apply]
 ```
 
-## Behavior
-- Windows are validated as pairs (start not after end; `CONFLICT`);
-  they are stored verbatim, unchanged baseline over comparison.
-- The hypothesis is stored as given; the agent does not rewrite it
-  into a causal claim and does not derive a verdict.
-- Evidence uuids must exist in-partition; the runtime gates on
-  `geoObservationList` before writing, the engine enforces the same.
-- Reads: `geoObservationList`, `contentInsightList`,
-  `enhancementProposalList` (plus the person-recorded
-  `githubRepositoryList` / `domainAssignmentList` mappings) carry pages
-  of stored rows; the runtime renders them without interpretation.
+Without `--apply`, this is a preview.
 
-## Output
-`--json`: `insightUuid`, `hypothesis`, baseline/comparison windows,
-`baselineContentVersionUuid`, `confounderNotes`, `evidenceCount`.
-Exit 0. Interpretation of an insight stays with the human reviewer.
+Pass JSON as text, or as `@file.json`. The `@` is required for a file.
+
+## Rules
+
+- Give both ends of a time window. The start must not be after the end.
+- Write down anything else that could explain the change, such as campaigns, season or small samples.
+- The hypothesis, windows and notes are stored exactly as given.
+
+## Result
+
+`insightUuid`, `hypothesis`, the time windows, `baselineContentVersionUuid`, `confounderNotes`, `evidenceCount`. Exit code 0.
