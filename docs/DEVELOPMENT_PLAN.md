@@ -1,8 +1,35 @@
 # Agent development plan
 
+## Consolidated platform alignment
+
+This plan covers the Agent and its [CLI operations](#consolidated-cli-operations). The [platform plan](https://github.com/continuumint/website_management_platform/blob/main/docs/DEVELOPMENT_PLAN.md) defines product gates and the [task tracker](https://github.com/continuumint/website_management_platform/blob/main/docs/PHASE_TASKS.md) records cross-project progress.
+
+### Two assistants, separate trust boundaries
+
+The public visitor assistant answers from approved site knowledge and collects explicitly confirmed leads through Marketing's local-only intake. It never receives operator credentials. The platform operator assistant helps signed-in people across sites, content, GitHub releases, locales, analytics, ads, social and operations. Bind each task to actor, tenant, selected site, feature state and expiry. Scope changes start a new task.
+
+Use typed allowlisted tools through the gateway. Recheck authorization on each call and stream resume. Treat repository and retrieved content as untrusted data; no arbitrary shell or database access. Show exact proposed draft inputs and request confirmation before writes. Route approvals to human-owned workflows. Never approve, spend, publish, post or retrieve contact PII as the Agent. Bound model cost, context, concurrency and timeouts; redact logs and retain only approved evidence.
+
+| Phase | Agent deliverable | Acceptance |
+|---|---|---|
+| 0 | Pin typed contracts, tool catalog, model/privacy policy and negative fixtures. | P0-02/06 |
+| 1 | Integrate scoped visitor and Marketing transport; keep original submission keys and surface failed outcome writes. | LEAD-01–10, C1–C5, P1-02 |
+| 2 | Use Marketing draft/report APIs only; no independent campaign state or spend. | ADS-01–04 |
+| 3 | Import pinned Git content idempotently and propose versioned drafts. | IMP-01, REV-01–03 |
+| 4 | Prepare scoped branch/PR changes, record operation IDs and reconcile lost responses. Never push to `main` or deploy directly. | P4-02, REL-02–04, DEP-01–04 |
+| 5–6 | Generate locale and SEO artifacts, check lineage and support reversible cutover. | REL-01, IMP-02, P6-01–03 |
+| 7 | Provide bounded analytics and operator tools with source links, confirmation and scope reset. | P7-02–04 |
+| 8 | Prepare destination-specific social variants and reconcile unknown outcomes without blind retries. | SOC-01–04 |
+
+### Verification and recovery
+
+Build with `cargo build --locked` and run `cargo test --offline --locked`. Offline commands use fresh in-memory fixtures; they do not prove a live provider or gateway. Keep `--transport live` refused until the owning contracts and deployment gates pass. Treat `.wms-state` fence tokens as secrets and keep them out of Git.
+
+For a lost response, preserve the original key, query the owning service and report unknown until confirmed. Do not resend first. The code at `83e9299` can ignore a refused Engine outcome write. Before enabling intake, verify that a refusal cannot produce a successful receipt and that the deployed Engine can recover stale `Submitting` records. Direct reconciliation handles pending records only.
+
 **Status:** offline workflows are built and tested; live use is refused · **Version:** 1.3 · **Updated:** 2026-12-25
 
-This plan defines what the Agent may do, how it handles uncertain results and what each package still has to prove. For platform status and shared terms, see the [delivery plan](../../website_management_platform/docs/DEVELOPMENT_PLAN.md). For commands, see the [CLI runbook](CLI_RUNBOOK.md).
+This plan defines what the Agent may do, how it handles uncertain results and what each package still has to prove.
 
 | You want to… | Go to |
 |---|---|
@@ -14,10 +41,9 @@ This plan defines what the Agent may do, how it handles uncertain results and wh
 
 ### Next for the pilot
 
-1. Handle Engine write errors in `lead_submit.rs`. Today the Agent can report "received" although the Engine never stored the receipt.
-2. Make one read through the gateway with a real session, in an approved test environment.
-3. Connect the visitor relay and an approved model, using made-up data.
-4. Enable submission only after Marketing is certified. Prove that a timeout leads to a lookup by the original key.
+1. Make one read through the gateway with a real session, in an approved test environment.
+2. Connect the visitor relay and an approved model, using made-up data.
+3. Enable submission only after Marketing is certified. Prove that a timeout leads to a lookup by the original key.
 
 ## 1. Purpose
 
@@ -140,7 +166,46 @@ The table shows the intended skills. **Skills marked † have no file in `.agent
 | Languages | locale-policy, artifact-generate, cutover-preflight | Policies, generated files and a coverage report; never publishes |
 | Monitoring | freshness-check, stale-source-check, recovery-sweep | Events and review candidates; no automatic public changes |
 
-The [runbook](CLI_RUNBOOK.md#3-commands) lists the commands that exist: `assistant`, `leads`, `content`, `release`, `performance`, `social`, `locales` and `monitoring`. Reading contact details needs Marketing's permission, and no command does so. No command records a human decision.
+### Consolidated CLI operations
+
+Run `wms [--transport offline|live] [--policy PATH] <group> <command> [options]`. Offline is the default. The bundled policy is checked before dispatch; a hash mismatch or live transport exits with 1. Commands with `--apply` preview by default. Use `@file` for long text or JSON except `content import --documents`, which takes a plain path. `--json` is for library consumers; do not depend on terminal output in that mode.
+
+| Group | Commands | Operational boundary |
+|---|---|---|
+| `assistant` | `answer`, `config` | Answer from approved site knowledge, disclose AI use and acknowledge missing evidence. This is not Phase 7 operator chat. |
+| `leads` | `review`, `submit`, `reconcile`, `get` | Display field names only. Require confirmation of the same payload and consent version. No contact inbox access. |
+| `content` | `import`, `propose`, `version`, `request-review`, `amend` | Preserve source hashes and revisions. Ask a human to decide; do not approve. |
+| `release` | `build-preflight`, `freeze`, `begin`, `renew`, `complete`, `observe`, `reconcile` | Match the exact manifest and fence. A claim does not prove deployment. |
+| `performance` | `observe`, `insight`, `propose` | Cite observations; do not invent missing metrics or accept a proposal. |
+| `social` | `draft`, `freeze`, `begin`, `observe`, `reconcile` | Track one approved version and destination per claim. Reconcile before retrying. |
+| `locales` | `policy get`, `policy put`, `artifact generate`, `artifact list`, `preflight` | Block stale required translations; distinguish optional omissions. |
+| `monitoring` | `schedules`, `enable`, `disable`, `run` | Enable only approved schedules with bounded cost and retries. |
+
+**Offline exercise.** Use synthetic data only:
+
+```text
+wms assistant answer --site site-offline-0001 --question "What is this site?"
+wms leads review --site site-offline-0001 --token tok-demo --consent-policy-version consent-policy-v1 --field name=Demo --field email=demo@example.invalid
+```
+
+For `leads submit` supply the same inputs plus `--apply --confirm <review-code> --submission-key <stable-key>`. Re-review any changed field. Each process starts with fresh in-memory services; a second invocation cannot look up the first run's receipt. Use the library for multistep tests, or set `WMS_OFFLINE_FAULTS=drop_intake_response` and `WMS_OFFLINE_SCENARIO=reconcile-after-lost-response` for same-run recovery. Other faults include `drop_receipt_lookup`, `reject_intake`, `expire_sessions` and `expire_leases`. Clear overrides before the next scenario.
+
+`release begin` and `social begin` save plaintext tokens in `.wms-state/fence-tokens.json`. Use `--state-dir` outside the checkout with restricted permissions. Never commit, print or guess tokens. Losing a token is not permission to claim again.
+
+| Exit | Meaning and response |
+|---|---|
+| 0 | Completed or preview valid. Check the operation mode before assuming a write. |
+| 1 | Invalid input, refusal, conflict, bad policy or connection failure. Correct the cause; refresh stale subjects and scope. |
+| 2 / 3 | Reserved for human review / approval. Not returned by current commands. |
+| 4 | Outcome unknown. Keep the original key and inspect the owning service. A lost response or expired lease does not justify repeating a write. |
+
+**Required failure tests.** Rejecting the initial `submitting` write must stop intake with 1. Refusing a post-intake outcome must return 4 and leave the actual Engine state visible. Use `fail_outcome_writes` and `fail_outcome_writes_after_intake` on revisions supporting those faults. Reconcile `PendingReconciliation` by key. For `Submitting`, require a verified stale-record sweep (900 seconds) with certified receipt lookup. Only consider same-key replay after a refused outcome write if Marketing has certified idempotent replay. Never issue a new key, retry a failed or parked handoff blindly, or log contact values.
+
+### Live prerequisites
+
+Marketing must provide a dedicated `website_chat` contract, observed exclusion from CRM dispatch and replay, tenant-scoped uniqueness with atomic lead/receipt commit, authorized original-key lookup, restricted inbox/export and retention, a rehearsed restore, and verified service permissions and tenant/site mapping. Require [C1–C5 evidence](https://github.com/continuumint/website_management_engine/blob/master/docs/DEVELOPMENT_PLAN.md#marketing-certification), not a request flag. Separately obtain approved model privacy terms and budget, and provider-specific credentials and adapter tests before enabling social integrations.
+
+For [the typed client roundtrip](../tests/real_engine_roundtrip.rs), point `WMS_ENGINE_URL` at an isolated test server and set `WMS_TEST_HMAC_KEY` to its test signing key. Run `cargo test --locked --test real_engine_roundtrip` only against a disposable database. `X-Test-Principal` belongs only to that server. Without the URL the test can pass without making a request; this is not live gateway evidence.
 
 Exit codes are 0 for success, 1 for failure, 2 for blocked on review, 3 for waiting on approval and 4 for an unknown result. Consumers must confirm that they handle code 4 before relying on it.
 
@@ -235,7 +300,7 @@ A-00 to A-02 come first. **"Built" means that the code exists and is tested offl
 |---|---|---|---|---|
 | A-00 Contracts | 0 | Typed clients, recorded examples, model and privacy decisions | Built against Engine schema v0.8. Gateway connection and privacy approval are open. | Identity, session and Marketing contracts are agreed |
 | A-01 Assistant | 1 | Approved answers, disclosure, confirmation, budgets and abuse limits | Built; no live model | Quality, accessible fallback and hostile-input tests pass |
-| A-02 Lead delivery | 1 | Stable handoff, receipt lookup, recovery and redaction | Built; live intake waits for Marketing. Engine write errors are ignored. | Concurrent submissions create one lead, the receipt is durable and nothing reaches a CRM |
+| A-02 Lead delivery | 1 | Stable handoff, receipt lookup, recovery and redaction | Built; live intake waits for Marketing. | Concurrent submissions create one lead, the receipt is durable and nothing reaches a CRM |
 | A-03 Marketing ads | 2 | Draft and report integration | Not started | Marketing certifies each provider, and the Agent cannot approve or spend |
 | A-04 Content import | 3 | Import, amend and version | Built | The import matches the source site and can be repeated |
 | A-05 Release | 4 | Manifests, deployment claims, observations and reconciliation | Built; no real CI or provider | A disposable deployment, a stale approval and a rollback are tested |

@@ -5,9 +5,8 @@ Rules for people and coding agents changing this project. [CODING_STANDARDS.md](
 | Read | For |
 |---|---|
 | [Development plan](docs/DEVELOPMENT_PLAN.md) | Scope, boundaries, status and tests |
-| [CLI runbook](docs/CLI_RUNBOOK.md) | Every `wms` command, exit codes and offline testing |
-| [Analysis and kickoff](docs/ANALYSIS_AND_KICKOFF.md) | Why the lead handoff was designed this way (dated record) |
-| [Platform plan](../website_management_platform/docs/DEVELOPMENT_PLAN.md) | Cross-project status and launch gates |
+| [CLI operations](docs/DEVELOPMENT_PLAN.md#consolidated-cli-operations) | Commands, exit codes, offline testing and live prerequisites |
+| [Platform plan](https://github.com/continuumint/website_management_platform/blob/main/docs/DEVELOPMENT_PLAN.md) | Cross-project status and launch gates |
 
 ## What this project does
 
@@ -50,7 +49,7 @@ website_management_agent_system/
 
 1. **Go through the gateway.** Do not open a database or call a provider directly.
 2. **Leave decisions to people.** Do not add client methods for `recordContentDecision`, `acceptEnhancementProposal`, `linkSocialAccount` or other person-only operations. The Engine refuses them too.
-3. **Keep live transport closed.** Opening it needs the evidence in the [runbook](docs/CLI_RUNBOOK.md#8-what-live-use-needs), not just a code change.
+3. **Keep live transport closed.** Opening it needs the [live prerequisites](docs/DEVELOPMENT_PLAN.md#live-prerequisites), not just a code change.
 4. **Verify the policy at startup.** A hash mismatch stops all work with exit code 1. There is no override.
 5. **Keep the original submission key.** After an unclear result, reconcile with the same key. Never submit again under a new one.
 6. **A timeout or expired lease is not a failure.** Report exit code 4 and reconcile.
@@ -72,7 +71,7 @@ website_management_agent_system/
 | Change | Also do |
 |---|---|
 | The Engine's schema changed | Copy it to `tests/fixtures/engine_schema_snapshot.graphql`, update the version and hash in its header, then run the tests |
-| A command or flag | Update the [runbook](docs/CLI_RUNBOOK.md) and the matching skill in `.agents/skills/` |
+| A command or flag | Update [CLI operations](docs/DEVELOPMENT_PLAN.md#consolidated-cli-operations) and the matching skill in `.agents/skills/` |
 | A gateway operation | Add a typed method, a recorded example in `tests/fixtures/contract/` and tests for success and refusal |
 | The policy | Update its hash and version, and explain why in the plan |
 | A dependency | Record the reason in the [plan](docs/DEVELOPMENT_PLAN.md) and commit `Cargo.lock` |
