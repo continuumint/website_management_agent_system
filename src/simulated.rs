@@ -623,6 +623,9 @@ pub struct SimFaults {
     /// Every deploy lease counts as expired (pending-reconciliation
     /// path for a valid fenced worker).
     pub expire_leases: bool,
+    pub fail_outcome_writes: bool,
+    /// Every outcome write except `submitting` is refused.
+    pub fail_outcome_writes_after_intake: bool,
 }
 
 /// Simulated engines.
@@ -1008,6 +1011,18 @@ impl SimulatedEngines {
     fn op_record_outcome(&self, variables: &Value) -> Result<Value, GatewayFailure> {
         let handoff_uuid = string_arg(variables, "handoffUuid");
         let outcome_raw = string_arg(variables, "outcome");
+        let faults = self.faults.lock().expect("faults").clone();
+        if faults.fail_outcome_writes
+            || (faults.fail_outcome_writes_after_intake && outcome_raw.as_str() != "submitting")
+        {
+            return Ok(Self::error_envelope(
+                "recordLeadHandoffOutcome",
+                Self::structured_error(
+                    "CONFLICT",
+                    "simulated refusal of an outcome write".to_string(),
+                ),
+            ));
+        }
         let receipt_reference = variables
             .get("remoteReceiptReference")
             .and_then(Value::as_str)

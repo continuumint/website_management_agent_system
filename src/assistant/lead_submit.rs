@@ -11,6 +11,11 @@
 //!    `PendingReconciliation` (exit 4), and reconciliation reuses the
 //!    original key.
 //!
+//! A failed state write ends the flow with `WmsError::EngineWriteFailed`,
+//! and nothing is sent after a failed `Submitting` write. The one refusal
+//! that continues is a `Submitting` write refused with `INVALID_TRANSITION`
+//! on a handoff that is already `Received`.
+//!
 //! Contact values flow only into the typed intake arguments; nothing
 //! here logs, traces, or echoes them.
 
@@ -18,10 +23,10 @@ use serde_json::Value;
 
 use crate::assistant::AssistantOrchestrator;
 use crate::config::content_hash;
-use crate::exit_codes::WmsError;
+use crate::exit_codes::{ContractErrorCode, WmsError};
 use crate::gateway::marketing_engine::IntakeRequest;
 use crate::gateway::website_engine::{
-    LeadHandoff, PrepareLeadHandoffArgs, RecordLeadHandoffOutcomeArgs,
+    LeadHandoff, LeadHandoffQueryArgs, PrepareLeadHandoffArgs, RecordLeadHandoffOutcomeArgs,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +47,20 @@ pub struct LeadSubmitOutcome {
 /// can reuse it; the engine accepts an optional key).
 pub fn mint_submission_key() -> String {
     uuid::Uuid::new_v4().simple().to_string()
+}
+
+fn write_failed(
+    handoff_uuid: &str,
+    write: &'static str,
+    receipt_reference: Option<String>,
+    error: WmsError,
+) -> WmsError {
+    WmsError::EngineWriteFailed {
+        handoff_uuid: handoff_uuid.to_string(),
+        write,
+        receipt_reference,
+        engine_error: error.to_string(),
+    }
 }
 
 impl AssistantOrchestrator {
@@ -71,7 +90,7 @@ impl AssistantOrchestrator {
             .ok_or_else(|| WmsError::Transport("prepare returned no handoff row".to_string()))?;
 
         // Prepared → Submitting.
-        let submitting = self
+        let submitting = match self
             .website
             .record_lead_handoff_outcome(RecordLeadHandoffOutcomeArgs {
                 handoff_uuid: handoff_uuid.clone(),
@@ -80,9 +99,32 @@ impl AssistantOrchestrator {
                 expected_revision: None,
             })
             .await
-            .ok()
-            .flatten()
-            .or_else(|| handoff.clone());
+        {
+            Ok(row) => row,
+            // The handoff is past Submitting. Only one that is Received
+            // goes on to intake, where Marketing replays its receipt by
+            // the same key. A parked or failed handoff is not sent again.
+            Err(
+                refused @ WmsError::Contract {
+                    code: ContractErrorCode::InvalidTransition,
+                    ..
+                },
+            ) => {
+                let state = self
+                    .website
+                    .lead_handoff(LeadHandoffQueryArgs {
+                        handoff_uuid: handoff_uuid.clone(),
+                    })
+                    .await?
+                    .and_then(|row| row.recovery_state);
+                if state.as_deref() == Some("Received") {
+                    handoff.clone()
+                } else {
+                    return Err(write_failed(&handoff_uuid, "submitting", None, refused));
+                }
+            }
+            Err(error) => return Err(write_failed(&handoff_uuid, "submitting", None, error)),
+        };
 
         let payload_sha256 = content_hash(confirmed_payload);
         match self
@@ -102,14 +144,20 @@ impl AssistantOrchestrator {
                 let received = self
                     .website
                     .record_lead_handoff_outcome(RecordLeadHandoffOutcomeArgs {
-                        handoff_uuid,
+                        handoff_uuid: handoff_uuid.clone(),
                         outcome: "received".to_string(),
                         remote_receipt_reference: Some(receipt.receipt_id.clone()),
                         expected_revision: None,
                     })
                     .await
-                    .ok()
-                    .flatten();
+                    .map_err(|error| {
+                        write_failed(
+                            &handoff_uuid,
+                            "received",
+                            Some(receipt.receipt_id.clone()),
+                            error,
+                        )
+                    })?;
                 Ok(LeadSubmitOutcome {
                     handoff: received.or(submitting),
                     submission_key: submission_key.to_string(),
@@ -126,14 +174,13 @@ impl AssistantOrchestrator {
                 let failed = self
                     .website
                     .record_lead_handoff_outcome(RecordLeadHandoffOutcomeArgs {
-                        handoff_uuid,
+                        handoff_uuid: handoff_uuid.clone(),
                         outcome: "failed".to_string(),
                         remote_receipt_reference: None,
                         expected_revision: None,
                     })
                     .await
-                    .ok()
-                    .flatten();
+                    .map_err(|error| write_failed(&handoff_uuid, "failed", None, error))?;
                 Ok(LeadSubmitOutcome {
                     handoff: failed.or(submitting),
                     submission_key: submission_key.to_string(),
@@ -149,14 +196,15 @@ impl AssistantOrchestrator {
                 let parked = self
                     .website
                     .record_lead_handoff_outcome(RecordLeadHandoffOutcomeArgs {
-                        handoff_uuid,
+                        handoff_uuid: handoff_uuid.clone(),
                         outcome: "pending_reconciliation".to_string(),
                         remote_receipt_reference: None,
                         expected_revision: None,
                     })
                     .await
-                    .ok()
-                    .flatten();
+                    .map_err(|error| {
+                        write_failed(&handoff_uuid, "pending_reconciliation", None, error)
+                    })?;
                 tracing::debug!(
                     target: "wms::lead",
                     "intake outcome unknown; handoff parked for reconciliation (sanitized)"

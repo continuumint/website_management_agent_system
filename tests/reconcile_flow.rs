@@ -78,6 +78,194 @@ async fn prepare_and_submit(
         .await
 }
 
+async fn handoff_state_of(orchestrator: &AssistantOrchestrator, handoff_uuid: &str) -> String {
+    orchestrator
+        .website
+        .lead_handoff(LeadHandoffQueryArgs {
+            handoff_uuid: handoff_uuid.to_string(),
+        })
+        .await
+        .expect("query")
+        .expect("row")
+        .recovery_state
+        .expect("recovery state")
+}
+
+#[tokio::test]
+async fn submit_sends_nothing_when_the_submitting_write_is_refused() {
+    let (engines, orchestrator) = offline_orchestrator(SimFaults {
+        fail_outcome_writes: true,
+        ..SimFaults::default()
+    });
+    let error = prepare_and_submit(&orchestrator)
+        .await
+        .expect_err("the Submitting write is refused");
+    assert!(matches!(
+        error,
+        WmsError::EngineWriteFailed {
+            write: "submitting",
+            ..
+        }
+    ));
+    assert_eq!(error.exit_code(), EXIT_FAILURE);
+    assert!(
+        engines.receipt_for_key("sub-key-flow-1").is_none(),
+        "nothing was sent"
+    );
+}
+
+#[tokio::test]
+async fn submit_reports_a_refused_receipt_write_as_pending() {
+    let (_engines, orchestrator) = offline_orchestrator(SimFaults {
+        fail_outcome_writes_after_intake: true,
+        ..SimFaults::default()
+    });
+    let error = prepare_and_submit(&orchestrator)
+        .await
+        .expect_err("the Received write is refused");
+    assert!(matches!(
+        error,
+        WmsError::EngineWriteFailed {
+            write: "received",
+            receipt_reference: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(error.exit_code(), EXIT_PENDING_RECONCILIATION);
+    let WmsError::EngineWriteFailed { handoff_uuid, .. } = error else {
+        unreachable!("the pattern above matched")
+    };
+    assert_eq!(
+        handoff_state_of(&orchestrator, &handoff_uuid).await,
+        "Submitting"
+    );
+}
+
+#[tokio::test]
+async fn submit_reports_a_refused_failure_write_as_pending() {
+    let (_engines, orchestrator) = offline_orchestrator(SimFaults {
+        reject_intake: true,
+        fail_outcome_writes_after_intake: true,
+        ..SimFaults::default()
+    });
+    let error = prepare_and_submit(&orchestrator)
+        .await
+        .expect_err("the Failed write is refused");
+    assert!(matches!(
+        error,
+        WmsError::EngineWriteFailed {
+            write: "failed",
+            ..
+        }
+    ));
+    assert_eq!(error.exit_code(), EXIT_PENDING_RECONCILIATION);
+}
+
+#[tokio::test]
+async fn submit_reports_a_refused_pending_write_as_pending() {
+    let (_engines, orchestrator) = offline_orchestrator(SimFaults {
+        drop_intake_response: true,
+        fail_outcome_writes_after_intake: true,
+        ..SimFaults::default()
+    });
+    let error = prepare_and_submit(&orchestrator)
+        .await
+        .expect_err("the PendingReconciliation write is refused");
+    assert!(matches!(
+        error,
+        WmsError::EngineWriteFailed {
+            write: "pending_reconciliation",
+            ..
+        }
+    ));
+    assert_eq!(error.exit_code(), EXIT_PENDING_RECONCILIATION);
+}
+
+#[tokio::test]
+async fn retry_of_a_parked_handoff_is_refused_before_intake() {
+    let (engines, orchestrator) = offline_orchestrator(SimFaults {
+        drop_intake_response: true,
+        ..SimFaults::default()
+    });
+    let parked = prepare_and_submit(&orchestrator)
+        .await
+        .expect("first submit parks the handoff");
+    assert_eq!(parked.final_outcome, FinalOutcome::PendingReconciliation);
+    engines.set_faults(SimFaults {
+        reject_intake: true,
+        ..SimFaults::default()
+    });
+    let confirmed = serde_json::to_value(fields()).expect("fields json");
+    let error = orchestrator
+        .submit(TOKEN, CONSENT, &confirmed, "sub-key-flow-1")
+        .await
+        .expect_err("a retry of a parked handoff is refused");
+    assert!(matches!(
+        error,
+        WmsError::EngineWriteFailed {
+            write: "submitting",
+            ..
+        }
+    ));
+    assert_eq!(error.exit_code(), EXIT_FAILURE);
+}
+
+#[tokio::test]
+async fn retry_of_a_failed_handoff_is_refused_before_intake() {
+    let (engines, orchestrator) = offline_orchestrator(SimFaults {
+        reject_intake: true,
+        ..SimFaults::default()
+    });
+    let failed = prepare_and_submit(&orchestrator)
+        .await
+        .expect("first submit fails the handoff");
+    assert!(matches!(failed.final_outcome, FinalOutcome::Failed { .. }));
+    engines.set_faults(SimFaults::default());
+    let confirmed = serde_json::to_value(fields()).expect("fields json");
+    let error = orchestrator
+        .submit(TOKEN, CONSENT, &confirmed, "sub-key-flow-1")
+        .await
+        .expect_err("a retry of a failed handoff is refused");
+    assert!(matches!(
+        error,
+        WmsError::EngineWriteFailed {
+            write: "submitting",
+            ..
+        }
+    ));
+    assert_eq!(error.exit_code(), EXIT_FAILURE);
+}
+
+#[tokio::test]
+async fn retry_of_a_handoff_left_in_submitting_records_the_outcome() {
+    let (engines, orchestrator) = offline_orchestrator(SimFaults {
+        fail_outcome_writes_after_intake: true,
+        ..SimFaults::default()
+    });
+    let error = prepare_and_submit(&orchestrator)
+        .await
+        .expect_err("the Received write is refused");
+    assert!(matches!(
+        error,
+        WmsError::EngineWriteFailed {
+            write: "received",
+            ..
+        }
+    ));
+    engines.set_faults(SimFaults::default());
+    let confirmed = serde_json::to_value(fields()).expect("fields json");
+    let outcome = orchestrator
+        .submit(TOKEN, CONSENT, &confirmed, "sub-key-flow-1")
+        .await
+        .expect("the retry records the outcome");
+    assert_eq!(
+        outcome.final_outcome,
+        FinalOutcome::Received {
+            receipt_reference: Some("rcpt-0000000000000001".to_string())
+        }
+    );
+}
+
 fn payload_of(result: &CommandResult) -> serde_json::Value {
     result.payload.clone().expect("payload present")
 }
@@ -163,6 +351,8 @@ async fn inconclusive_lookup_keeps_the_write_pending() {
         reject_intake: false,
         expire_sessions: false,
         expire_leases: false,
+        fail_outcome_writes: false,
+        fail_outcome_writes_after_intake: false,
     });
     let outcome = prepare_and_submit(&orchestrator).await.expect("submit");
     let handoff_uuid = outcome
@@ -194,6 +384,8 @@ async fn established_absence_resolves_failed_exit_one() {
         reject_intake: false,
         expire_sessions: false,
         expire_leases: false,
+        fail_outcome_writes: false,
+        fail_outcome_writes_after_intake: false,
     });
     let outcome = prepare_and_submit(&orchestrator).await.expect("submit");
     let handoff_uuid = outcome

@@ -106,6 +106,20 @@ pub enum WmsError {
     /// included.
     #[error("gateway transport failure (sanitized): {0}")]
     Transport(String),
+    /// One state write of a lead handoff failed. `write` names the
+    /// outcome that was being recorded; the error does not say whether
+    /// the Engine recorded it. `engine_error` is the text of the
+    /// underlying error.
+    #[error(
+        "engine state write '{write}' failed for handoff {handoff_uuid}; \
+         receipt reference {receipt_reference:?}; reconcile by the original submission key; {engine_error}"
+    )]
+    EngineWriteFailed {
+        handoff_uuid: String,
+        write: &'static str,
+        receipt_reference: Option<String>,
+        engine_error: String,
+    },
     /// Bad input: unknown field, missing confirmation, malformed value.
     #[error("invalid input: {0}")]
     InvalidInput(String),
@@ -128,6 +142,13 @@ impl WmsError {
             | WmsError::StaleConfirmation => EXIT_FAILURE,
             WmsError::BlockedOnReview(_) => EXIT_BLOCKED_ON_REVIEW,
             WmsError::PendingApproval(_) => EXIT_PENDING_APPROVAL,
+            WmsError::EngineWriteFailed { write, .. } => {
+                if write == &"submitting" {
+                    EXIT_FAILURE
+                } else {
+                    EXIT_PENDING_RECONCILIATION
+                }
+            }
         }
     }
 

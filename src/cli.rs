@@ -908,6 +908,9 @@ fn build_runtime(cli: &Cli) -> Result<Runtime, WmsError> {
                     reject_intake: names.contains(&"reject_intake"),
                     expire_sessions: names.contains(&"expire_sessions"),
                     expire_leases: names.contains(&"expire_leases"),
+                    fail_outcome_writes: names.contains(&"fail_outcome_writes"),
+                    fail_outcome_writes_after_intake: names
+                        .contains(&"fail_outcome_writes_after_intake"),
                 });
             }
             Ok(runtime_from_engines(policy, engines))
