@@ -22,3 +22,22 @@ stays disabled until gateway certification: `--transport live`
 refuses before any write.
 
 15 passed on the offline twin. No new code required to meet T1-06.
+
+## T1-07: host-bound relay, async widget, answer/decline
+
+Acceptance IDs LEAD-01, LEAD-07, LEAD-09. LEAD-10 (a11y) is owned by the Workbench.
+
+Existing tests in `tests/phase_1_acceptance.rs` and `tests/assistant_eval.rs`
+cover the agent-side scope:
+
+- `lead_01_a01_injection_and_cross_tenant_requests_get_no_admin_capability` (LEAD-01)
+- `lead_07_a01_quality_evaluation_meets_grounded_and_refusal_targets` (LEAD-07)
+- `lead_09_a01_flooding_and_oversize_stop_before_model_and_marketing` (LEAD-09)
+- `english_seed_answers_cite_only_the_expected_fixture` (LEAD-07 grounding)
+- `english_seed_declines_unknown_questions_without_writes` (LEAD-07 refusal)
+- `no_usable_disclosure_blocks_before_opening_a_session` (LEAD-07 disclosure gate)
+
+The async, host-bound relay and the disclosure gate are documented in
+`docs/CLI_RUNBOOK.md`. Site/widget work for LEAD-10 lives under
+website_management_workbench. No new code required for the agent side
+to meet T1-07.
