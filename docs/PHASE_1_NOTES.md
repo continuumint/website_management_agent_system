@@ -41,3 +41,20 @@ The async, host-bound relay and the disclosure gate are documented in
 `docs/CLI_RUNBOOK.md`. Site/widget work for LEAD-10 lives under
 website_management_workbench. No new code required for the agent side
 to meet T1-07.
+
+## T1-08: validate structured fields outside prompts
+
+Acceptance IDs LEAD-02, LEAD-08. P1-04 (prompt/log redaction) is
+covered by policy; structural inspection of the model context lives
+in `tests/assistant_eval.rs`.
+
+Existing tests in `tests/phase_1_acceptance.rs` cover:
+
+- `lead_02_a01_stale_confirmation_and_bad_fields_never_write` (LEAD-02)
+- `lead_02_a01_cli_preview_and_unconfirmed_apply_never_write` (LEAD-02)
+- `lead_08_a01_non_default_locale_records_the_matching_disclosure_version` (LEAD-08)
+
+Confirmation digest is bound to the exact payload, site, locale and
+consent version. Edits invalidate the confirmation. Review expires
+on policy change. Telemetry redaction is enforced in the policy
+loader. No new code required for the agent side to meet T1-08.
